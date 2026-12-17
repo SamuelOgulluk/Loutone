@@ -6,12 +6,20 @@ registerSampleInstrument({
   id: 'piano',
   name: 'Piano',
   category: 'keys',
-  voice: (pitch) => ({
-    gain: 0.95,
-    attack: 0.004,
-    release: 0.35,
-    filterFreq: 5200 + pitch * 12,
-  }),
+  // Les notes graves résonnent plus longtemps ; la dynamique ouvre aussi le timbre (doux = sombre, fort = brillant).
+  preferDown: true,
+  fallbackPack: 'piano-upright',
+  voice: (pitch, vel) => {
+    const v = Math.min(1, Math.max(0.01, vel / 127))
+    return {
+      // peak = (vel/127) * gain → courbe de vélocité (vel/127)^1.5, plus naturelle que linéaire
+      gain: 1.05 * Math.sqrt(v),
+      attack: 0.002,
+      release: 0.5 - ((Math.min(108, Math.max(21, pitch)) - 21) / 87) * 0.28,
+      filterFreq: 4000 + Math.pow(v, 1.3) * 16000,
+      filterQ: 0.5,
+    }
+  },
   fallback: (ctx, dest, pitch, vel, when, dur) => {
     const a = makeSynthVoice(ctx, dest, pitch, vel, when, dur, {
       type: 'triangle',

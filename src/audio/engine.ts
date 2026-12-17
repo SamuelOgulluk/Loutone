@@ -581,15 +581,16 @@ export class AudioEngine {
     } = {},
   ) {
     await this.resume()
-    if (!this.ctx || !this.master || !chordNames.length) return
+    if (!this.ctx || !this.master || !chordNames.length) return null
     this.stopPreview()
     const inst = getInstrument(opts.instrumentId ?? 'piano')
-    if (!inst) return
+    if (!inst) return null
     const fallbackSec = opts.chordSec ?? 1.05
     const gap = opts.gapSec ?? 0.08
     const octave = opts.octave ?? 3
     const velocity = opts.velocity ?? 90
-    let when = this.ctx.currentTime + 0.04
+    const startAt = this.ctx.currentTime + 0.04
+    let when = startAt
     chordNames.forEach((name, i) => {
       const parsed = parseChord(name, octave)
       if (!parsed) return
@@ -604,6 +605,33 @@ export class AudioEngine {
       }
       when += chordSec + gap
     })
+    return startAt
+  }
+
+  /** Joue des notes (positions en temps) sans toucher au transport : aperçu de l'accompagnement. */
+  async previewNotes(
+    notes: { pitch: number; start: number; duration: number; velocity: number; instrumentId: string }[],
+    bpm: number,
+  ) {
+    await this.resume()
+    if (!this.ctx || !this.master || !notes.length) return null
+    this.stopPreview()
+    const startAt = this.ctx.currentTime + 0.04
+    const sec = 60 / Math.max(20, bpm)
+    for (const n of notes) {
+      const inst = getInstrument(n.instrumentId)
+      if (!inst) continue
+      this.previewHandles.push(
+        inst.createVoice(this.ctx, this.master, n.pitch, n.velocity, startAt + n.start * sec, n.duration * sec),
+      )
+    }
+    return startAt
+  }
+
+  /** Horloge audio telle qu'on l'ENTEND (tient compte de la latence de sortie) : pour synchroniser un curseur. */
+  audibleTime() {
+    if (!this.ctx) return 0
+    return this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0)
   }
 
   /** Joue brièvement une note pour l'écoute (clic dans le piano roll, etc.). */

@@ -1,0 +1,100 @@
+import { listInstruments } from '@/instruments'
+import { EFFECT_CATALOG } from '@/audio/effects'
+import { MELODY_INSTRUMENTS, MELODY_STYLES } from '@/ui/ModesPanel/melody'
+import { BASSES, STYLES } from '@/ui/ModesPanel/accompaniment'
+import { GROOVE_PRESETS, MODE_EVOLUTIONS, SECTION_KINDS } from '@/midi/progressions'
+
+/** Le mode d'emploi du langage, à donner à une IA (généré avec les instruments réellement disponibles). */
+export function languageSpec(): string {
+  const inst = listInstruments()
+    .map((i) => i.id)
+    .join(', ')
+  return `# Loutone Script — langage de contrôle de Loutone (DAW local)
+
+Tu contrôles Loutone en écrivant un script : UNE commande par ligne, "#" = commentaire.
+Le script est exécuté sous les yeux de l'utilisateur, pas à pas : les pistes apparaissent, les notes se posent.
+Réponds avec UNIQUEMENT le script (un seul bloc de code), sans autre texte. Si une ligne est invalide, rien n'est exécuté et tu reçois l'erreur avec son numéro de ligne.
+
+## Repères
+- Les MESURES sont numérotées à partir de 1. Un clip se place par "mesure de départ" et "nombre de mesures".
+- Une mesure = 16 pas (doubles-croches) en 4/4. Un pas = 0.25 temps.
+- Notes : C4 = do du milieu (60). Dièse : F#3. Bémol : Bb2. Plage utile 21–108.
+- Accords : noms (Am, Cmaj7, F#m7b5, G7, Dsus4, Bbmaj9…) OU degrés romains dans la tonalité courante (I, ii, V7, vi, bVII…).
+
+## Commandes globales
+tempo 84                      # battements/minute (20–300)
+time 4/4
+key A minor                   # ou: key C / key Am / key F# major — sert aux degrés romains et à la vue Modes
+title Ma chanson
+loop 1 8                      # boucle de la mesure 1 à 8 incluse ; "loop off"
+play  |  play 3  |  stop      # lecture (depuis la mesure 3) / arrêt
+say "Je commence par la batterie"   # message affiché à l'utilisateur
+clear                         # supprime toutes les pistes
+show arrange | show modes     # change d'onglet
+
+## Pistes
+track <id> <instrument> ["Nom affiché"]
+  ex. track beat drums "Batterie triste"
+  <id> est TON alias, réutilisé ensuite. Redéclarer un id existant change son instrument.
+  Instruments : ${inst}
+mix <id> vol=0.8 pan=-0.3 mute|unmute|solo|unsolo    # vol 0–1.5, pan -1 (gauche) à 1 (droite)
+fx <id> <effet> [param=valeur …]   # ex. fx accords reverb mix=0.35
+  Effets : ${EFFECT_CATALOG.map((e) => e.type).join(', ')}
+wipe <id>                     # supprime tous les clips de la piste
+delete <id>                   # supprime la piste
+
+## Clips (le contenu est écrit sur les lignes suivantes, jusqu'à la prochaine commande ou "end")
+clip <id> <mesure départ> <nb mesures> ["Nom"]
+Un clip REMPLACE tout clip qui le chevauche sur la même piste (tu peux donc itérer).
+
+Contenu possible (plusieurs lignes, elles se superposent) :
+  chords Am F C G [every=2] [rhythm=<groove>] [vel=84]
+      Les accords défilent et se répètent sur toute la durée du clip.
+      Durée d'un accord réglable avec « :temps » (ex. chords Am:2 F:2 C:4 G:4 = 2 temps, 2 temps, 4, 4).
+      Par défaut 1 accord par mesure (moins si le clip est trop court pour tous les contenir) ; every=2 = 1 accord tous les 2 temps ;
+      rhythm=charleston = comment chaque accord est frappé à l'intérieur de sa durée (la suite d'accords est toujours jouée en entier, dans l'ordre).
+  kick  x...x...x...x...      # batterie : une ligne par instrument, 16 pas par mesure, répétée pour remplir le clip
+  snare ....x.......x...      #   x = coup, X = coup fort, o = coup léger (ghost), . = silence ; "|" séparateur de mesures facultatif
+  hat   x.x.x.x.x.x.x.x.      #   instruments : kick, snare, hat, tom1, tom2, tom3
+  seq C4 . . . E4 - - - G4 . . . . . . .     # mélodie/basse pas à pas (16 pas = 1 mesure, répétée)
+      note = démarre une note ; "-" la prolonge ; "." silence. grid=8 pour des pas de croche (8 pas = 1 mesure).
+  note C4 0 1 vel=90          # note libre : hauteur, temps de départ dans le clip (0 = début), durée en temps
+
+## Vue Modes (structure du morceau, accords)
+section <type> <mesures> <accords ou degrés…>     # ex. section refrain 4 C G Am F  — durées : section refrain 4 C:2 G:2 Am:4
+  Types : ${SECTION_KINDS.join(', ')}
+sections clear                # repart d'une structure vide avant d'ajouter des sections
+groove <id>                   # rythme des accords
+  Grooves : ${GROOVE_PRESETS.map((g) => g.id).join(', ')}
+accomp <style> [bass=<basse>] [voicing=open|close] [octave=-1|0|1] [feel=soft|normal|strong] [swing] [humanize=off]
+                              # accompagnement de toute la structure ; style=<id> aussi possible sur une ligne section
+  Styles : ${STYLES.map((x) => x.id).join(', ')}
+  Basses : ${BASSES.map((x) => x.id).join(', ')}  (la basse va sur sa propre piste)
+melody <style> [density=low|mid|high] [range=low|mid|high] [inst=<instrument>] [seed=<n>]   |   melody off
+                              # mélodie générée par-dessus les accords, sur SA propre piste « Mélodie » (séparée de l'accompagnement)
+  Styles : ${MELODY_STYLES.map((x) => x.id).join(', ')}   Instruments : ${MELODY_INSTRUMENTS.map((x) => x.id).join(', ')}
+  seed différent = autre idée mélodique avec le même style
+apply                         # envoie la structure dans l'arrangement : piste Piano (accompagnement), Basse si activée, Mélodie si activée ; un clip par section
+apply accomp | apply melody   # n'envoie qu'une partie
+  Progressions-types (degrés) : ${MODE_EVOLUTIONS.slice(0, 6)
+    .map((e) => `${e.id} = ${e.degrees.join(' ')}`)
+    .join(' ; ')}…
+
+## Exemple — « un rythme de batterie triste »
+tempo 68
+key A minor
+say "Un beat lent, clairsemé, avec des coups légers"
+track beat drums "Batterie triste"
+clip beat 1 4 "Beat"
+  kick  x.......x.x.....
+  snare ........x.......
+  hat   o.o.o.o.o.o.o.o.
+  tom2  ..............o.
+play
+
+## Boucle de travail recommandée
+1. Appelle loutone.describe() (ou demande l'état du projet) : tu reçois l'état dans ce même langage.
+2. Écris le script qui modifie/ajoute ce qu'on te demande — ne ré-écris pas ce qui existe déjà.
+3. Après exécution, lis le journal (loutone.run renvoie {ok, errors, log}) et corrige si besoin.
+Conseils musicaux : varie la vélocité (o / x / X, vel=), laisse de l'espace, 4 ou 8 mesures par clip, une piste par rôle (batterie, basse, accords, mélodie).`
+}

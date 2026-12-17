@@ -536,16 +536,19 @@ export function chordsToMidiNotes(
     let t = startBeat
     const end = startBeat + opts.fillBeats
     let guard = 0
+    let pass = 0
+    const perHit = pattern.length >= chordNames.length
     while (t < end - 0.001) {
       for (let i = 0; i < pattern.length; i++) {
         if (t >= end - 0.001) break
         const slot = pattern[i]
         const dur = Math.min(slot, end - t)
-        const idx = chordIndexForHit(i, pattern.length, chordNames.length)
+        const idx = perHit ? chordIndexForHit(i, pattern.length, chordNames.length) : pass % chordNames.length
         pushHit(chordNames[idx], t, dur)
         t += slot
         if (++guard > 512) break
       }
+      pass++
       if (guard > 512) break
     }
     return notes

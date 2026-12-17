@@ -1,56 +1,47 @@
 import { makeSynthVoice } from '../registry'
 import { registerSampleInstrument } from '../sampleInstrument'
 
+/** Vrais instruments solistes (échantillons) : sax, flûte, trompette, harpe. */
+const synth = (type: OscillatorType, filterFreq: number, gain: number) =>
+  (ctx: AudioContext, dest: AudioNode, pitch: number, vel: number, when: number, dur: number) =>
+    makeSynthVoice(ctx, dest, pitch, vel, when, dur, { type, filterFreq, filterQ: 1, a: 0.03, d: 0.15, s: 0.6, r: 0.2, gain })
+
 registerSampleInstrument({
   id: 'lead',
-  name: 'Lead',
+  name: 'Saxophone',
   category: 'lead',
-  voice: { gain: 0.72, attack: 0.015, release: 0.18, filterFreq: 6800, filterQ: 0.8, loop: true },
-  fallback: (ctx, dest, pitch, vel, when, dur) =>
-    makeSynthVoice(ctx, dest, pitch, vel, when, dur, {
-      type: 'square',
-      filterFreq: 2800,
-      filterQ: 4,
-      a: 0.02,
-      d: 0.15,
-      s: 0.55,
-      r: 0.12,
-      gain: 0.55,
-    }),
+  pack: 'saxophone',
+  preferDown: true,
+  voice: { gain: 0.9, attack: 0.035, release: 0.28, filterFreq: 9000, loop: true },
+  fallback: synth('sawtooth', 2600, 0.45),
+})
+
+registerSampleInstrument({
+  id: 'lead-flute',
+  name: 'Flûte',
+  category: 'lead',
+  pack: 'flute',
+  preferDown: true,
+  voice: { gain: 1, attack: 0.05, release: 0.3, filterFreq: 10000, loop: true },
+  fallback: synth('sine', 4000, 0.6),
 })
 
 registerSampleInstrument({
   id: 'lead-saw',
-  name: 'Lead saw',
+  name: 'Trompette',
   category: 'lead',
-  voice: { gain: 0.68, attack: 0.01, release: 0.16, filterFreq: 7200, filterQ: 0.7, loop: true },
-  fallback: (ctx, dest, pitch, vel, when, dur) =>
-    makeSynthVoice(ctx, dest, pitch, vel, when, dur, {
-      type: 'sawtooth',
-      filterFreq: 3600,
-      filterQ: 2.5,
-      a: 0.01,
-      d: 0.12,
-      s: 0.6,
-      r: 0.1,
-      gain: 0.5,
-    }),
+  pack: 'trumpet',
+  preferDown: true,
+  voice: { gain: 0.85, attack: 0.03, release: 0.22, filterFreq: 9500, loop: true },
+  fallback: synth('sawtooth', 3200, 0.45),
 })
 
 registerSampleInstrument({
   id: 'lead-pluck',
-  name: 'Lead pluck',
+  name: 'Harpe',
   category: 'lead',
-  voice: { gain: 0.78, attack: 0.002, release: 0.22, filterFreq: 7600, filterQ: 1.1 },
-  fallback: (ctx, dest, pitch, vel, when, dur) =>
-    makeSynthVoice(ctx, dest, pitch, vel, when, dur, {
-      type: 'triangle',
-      filterFreq: 4000,
-      filterQ: 5,
-      a: 0.002,
-      d: 0.08,
-      s: 0.15,
-      r: 0.12,
-      gain: 0.7,
-    }),
+  pack: 'harp',
+  preferDown: true,
+  voice: { gain: 1, attack: 0.002, release: 0.6, filterFreq: 12000 },
+  fallback: synth('triangle', 4200, 0.7),
 })

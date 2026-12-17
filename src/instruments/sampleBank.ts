@@ -42,6 +42,8 @@ async function fetchArrayBuffer(urls: string[]) {
     try {
       const res = await fetch(url)
       if (!res.ok) continue
+      // Le serveur de dev renvoie index.html (200) pour un fichier absent : ce n'est pas de l'audio
+      if ((res.headers.get('content-type') ?? '').includes('text/html')) continue
       return await res.arrayBuffer()
     } catch { /* next */ }
   }
@@ -75,15 +77,17 @@ export function isPackReady(packId: string) {
   return packState.get(packId) === 'ready'
 }
 
-export function findNearestSample(packId: string, pitch: number) {
+export function findNearestSample(packId: string, pitch: number, preferDown = false) {
   const notes = packNotes.get(packId) || getSampleNotes(packId)
   if (!notes.length) return null
   let best = notes[0]
-  let bestDist = Math.abs(notes[0].midi - pitch)
-  for (let i = 1; i < notes.length; i++) {
-    const d = Math.abs(notes[i].midi - pitch)
+  let bestDist = Infinity
+  for (const n of notes) {
+    // Jouer un sample plus aigu vers le bas (ralenti) sonne plus naturel : léger biais en sa faveur
+    const bias = preferDown && n.midi >= pitch ? 0.75 : 0
+    const d = Math.abs(n.midi - pitch) - bias
     if (d < bestDist) {
-      best = notes[i]
+      best = n
       bestDist = d
     }
   }
@@ -184,34 +188,38 @@ export function getDrumBuffer(name: string) {
 }
 
 export const INSTRUMENT_TO_PACK: Record<string, { pack: string; minify?: number }> = {
-  piano: { pack: 'piano-upright' },
+  piano: { pack: 'piano-salamander' },
   epiano: { pack: 'epiano-dx' },
   organ: { pack: 'organ-drawbar' },
   bass: { pack: 'bass-electric' },
   'bass-sub': { pack: 'bass-lately' },
   'bass-pluck': { pack: 'bass-dx' },
-  'guitar-clean': { pack: 'guitar-spanish' },
-  'guitar-crunch': { pack: 'guitar-dist1' },
+  'guitar-clean': { pack: 'guitar-nylon' },
+  'guitar-acoustic': { pack: 'guitar-acoustic' },
+  'guitar-crunch': { pack: 'guitar-electric' },
   'guitar-lead': { pack: 'guitar-dist2' },
   pads: { pack: 'pad-newage' },
   'pads-warm': { pack: 'pad-newage' },
   'pads-bright': { pack: 'pad-sweep' },
   drums: { pack: 'drums-kit' },
-  lead: { pack: 'lead-calliope' },
-  'lead-saw': { pack: 'lead-square' },
-  'lead-pluck': { pack: 'lead-crystal' },
-  strings: { pack: 'strings-1' },
-  'strings-cello': { pack: 'strings-2' },
+  lead: { pack: 'saxophone' },
+  'lead-flute': { pack: 'flute' },
+  'lead-saw': { pack: 'trumpet' },
+  'lead-pluck': { pack: 'harp' },
+  strings: { pack: 'violin' },
+  'strings-cello': { pack: 'cello' },
 }
 
 export async function preloadEssentialSamples() {
   await Promise.all([
-    loadSamplePack('piano-upright', { minify: 2, concurrency: 8 }),
+    loadSamplePack('piano-upright', { concurrency: 8 }),
+    loadSamplePack('piano-salamander', { concurrency: 8 }),
     loadSamplePack('epiano-dx', { concurrency: 6 }),
     loadSamplePack('pad-newage', { concurrency: 6 }),
     loadSamplePack('bass-electric', { concurrency: 8 }),
-    loadSamplePack('guitar-spanish', { minify: 2, concurrency: 8 }),
-    loadSamplePack('strings-1', { concurrency: 6 }),
+    loadSamplePack('guitar-nylon', { concurrency: 8 }),
+    loadSamplePack('violin', { concurrency: 6 }),
+    loadSamplePack('saxophone', { concurrency: 6 }),
     loadDrumHits(),
   ])
 }

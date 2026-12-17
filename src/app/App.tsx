@@ -9,6 +9,8 @@ import { useKeyboardShortcuts, useTransportClock } from '@/ui/hooks/useTransport
 import { audioEngine } from '@/audio/engine'
 import { preloadEssentialSamples, setSampleDecodeContext } from '@/instruments/sampleBank'
 import '@/instruments'
+import { AiConsole } from '@/ui/AiConsole/AiConsole'
+import { installLoutoneApi } from '@/ai'
 
 const ModesPanel = lazy(() =>
   import('@/ui/ModesPanel/ModesPanel').then((m) => ({ default: m.ModesPanel })),
@@ -30,6 +32,10 @@ export function App() {
   const mainView = useDawStore((s) => s.mainView)
   useTransportClock()
   useKeyboardShortcuts()
+
+  useEffect(() => {
+    installLoutoneApi()
+  }, [])
 
   useEffect(() => {
     const unlock = () => {
@@ -67,6 +73,7 @@ export function App() {
   return (
     <WorkspaceProvider>
       <TransportBar />
+      <AiConsole />
       {mainView === 'modes' ? (
         <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
           <Suspense fallback={<div className="panel h-full" />}>

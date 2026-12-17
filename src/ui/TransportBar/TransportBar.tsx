@@ -4,6 +4,7 @@ import { useDawStore } from '@/store/useDawStore'
 import { audioEngine } from '@/audio/engine'
 import { togglePlay, stopTransport } from '@/ui/hooks/useTransport'
 import { LayoutDock } from '@/ui/layout/Workspace'
+import { useAiPanel } from '@/ai/useAiPanel'
 import { ExportDialog } from '@/ui/ExportDialog/ExportDialog'
 import { PositionBubbles } from '@/ui/TransportBar/PositionBubbles'
 import { uid } from '@/types/project'
@@ -47,6 +48,8 @@ export function TransportBar() {
   const addAudioClip = useDawStore((s) => s.addAudioClip)
   const setSelection = useDawStore((s) => s.setSelection)
 
+  const aiOpen = useAiPanel((s) => s.open)
+  const toggleAi = useAiPanel((s) => s.toggle)
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 })
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
@@ -330,6 +333,15 @@ export function TransportBar() {
         onClick={() => setMainView(mainView === 'modes' ? 'arrange' : 'modes')}
       >
         Modes
+      </button>
+
+      <button
+        type="button"
+        className={`btn shrink-0 ${aiOpen ? 'btn-active' : ''}`}
+        title="Composer avec une IA"
+        onClick={toggleAi}
+      >
+        IA
       </button>
 
       <button className={`btn tb-hide-md ${snap ? 'btn-active' : ''}`} onClick={() => setSnap(!snap)} title="Snap (S)">

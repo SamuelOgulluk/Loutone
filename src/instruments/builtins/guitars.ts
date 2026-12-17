@@ -3,8 +3,9 @@ import { registerSampleInstrument } from '../sampleInstrument'
 
 registerSampleInstrument({
   id: 'guitar-clean',
-  name: 'Guitare clean',
+  name: 'Guitare classique',
   category: 'guitar',
+  pack: 'guitar-nylon',
   voice: (pitch) => ({
     gain: 0.85,
     attack: 0.006,
@@ -36,16 +37,26 @@ registerSampleInstrument({
 })
 
 registerSampleInstrument({
-  id: 'guitar-crunch',
-  name: 'Guitare crunch',
+  id: 'guitar-acoustic',
+  name: 'Guitare folk',
   category: 'guitar',
-  voice: (pitch) => ({
-    gain: 0.7,
-    attack: 0.005,
-    release: 0.16,
-    filterFreq: 4800 + pitch * 8,
-    filterQ: 1.1,
-    drive: 0.22,
+  pack: 'guitar-acoustic',
+  voice: { gain: 0.95, attack: 0.004, release: 0.25, filterFreq: 9000 },
+  fallback: (ctx, dest, pitch, vel, when, dur) =>
+    makeSynthVoice(ctx, dest, pitch, vel, when, dur, { type: 'triangle', filterFreq: 3200, a: 0.006, d: 0.2, s: 0.4, r: 0.22, gain: 0.8 }),
+})
+
+registerSampleInstrument({
+  id: 'guitar-crunch',
+  name: 'Guitare électrique',
+  category: 'guitar',
+  pack: 'guitar-electric',
+  voice: () => ({
+    gain: 0.9,
+    attack: 0.004,
+    release: 0.2,
+    filterFreq: 8000,
+    drive: 0.1,
   }),
   fallback: (ctx, dest, pitch, vel, when, dur) => {
     const a = makeSynthVoice(ctx, dest, pitch, vel, when, dur, {

@@ -48,3 +48,10 @@ drums-kit      : https://github.com/freepats/muldjordkit
                  Muldjord Kit — Lars Muldjord / DrumGizmo.org
                  Drum samples provided by DrumGizmo.org
                  kick / snare / hihat / toms
+
+piano-salamander : Salamander Grand Piano (Alexander Holm), CC BY 3.0
+                   https://tonejs.github.io/audio/salamander/ — Yamaha C5, 30 notes (une tierce mineure d'écart)
+
+CC BY 3.0 (attribution requise) — tonejs-instruments (Nicholas Brosowsky)
+https://github.com/nbrosowsky/tonejs-instruments
+saxophone, flute, trumpet, violin, cello, harp, guitar-nylon, guitar-electric, guitar-acoustic

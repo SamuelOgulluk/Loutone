@@ -8,6 +8,7 @@ import { AUTOMATION_LANE_H, automationModeLabel, laneTitle, resolveAutomationTar
 import { snapBeat } from '@/ui/hooks/useTransport'
 import { clipLoopLength, uid } from '@/types/project'
 import type { AudioClip, AutomationTargetMode, EffectType, MidiClip, Track } from '@/types/project'
+import type { TranscribeMode } from '@/audio/audioToMidi'
 import { AutomationLaneView } from './AutomationLane'
 
 const FX_SHORT = Object.fromEntries(EFFECT_CATALOG.map((e) => [e.type, e.short])) as Record<EffectType, string>
@@ -612,10 +613,13 @@ export function Arrangement() {
     else if (action === 'duplicate') duplicateSelectedClips()
     else if (action === 'delete') removeSelectedClips()
     else if (action === 'split') splitSelectedClipsAtPlayhead()
-    else if (action === 'audioToMidi') void convertAudioClipToMidi(menuSnapshot)
+    else if (action === 'audioToMidi') void convertAudioClipToMidi(menuSnapshot, 'auto')
+    else if (action === 'audioToMidiMelody') void convertAudioClipToMidi(menuSnapshot, 'melody')
+    else if (action === 'audioToMidiChords') void convertAudioClipToMidi(menuSnapshot, 'chords')
+    else if (action === 'audioToMidiPoly') void convertAudioClipToMidi(menuSnapshot, 'poly')
   }
 
-  const convertAudioClipToMidi = async (menu: ContextMenuState | null) => {
+  const convertAudioClipToMidi = async (menu: ContextMenuState | null, mode: TranscribeMode = 'auto') => {
     const clipId = menu?.clipId ?? selection.clipId
     const trackId = menu?.trackId ?? selection.trackId
     if (!clipId || !trackId || converting) return
@@ -629,16 +633,16 @@ export function Arrangement() {
       return
     }
     setConverting(true)
-    setConvertStatus('Analyse IA (Basic Pitch)…')
+    setConvertStatus('Analyse…')
     try {
       const { transcribeAudioToMidi } = await import('@/audio/audioToMidi')
-      const notes = await transcribeAudioToMidi(
+      const { notes, method, chords } = await transcribeAudioToMidi(
         buffer,
         project.bpm,
         (p) => {
-          setConvertStatus(`Analyse IA ${Math.round(p * 100)}%`)
+          setConvertStatus(`Analyse ${Math.round(p * 100)}%`)
         },
-        { offsetBeats: clip.offset, durationBeats: clip.duration },
+        { offsetBeats: clip.offset, durationBeats: clip.duration, mode },
       )
       if (!notes.length) {
         setConvertStatus('Aucune note détectée — voix plus claire / plus longue')
@@ -648,7 +652,7 @@ export function Arrangement() {
       addBlankTrack('midi')
       const midiTrackId = useDawStore.getState().selection.trackId
       if (!midiTrackId) return
-      assignInstrument(midiTrackId, 'piano', 'Voix → MIDI')
+      assignInstrument(midiTrackId, 'piano', method === 'melody' ? 'Mélodie → MIDI' : method === 'chords' ? 'Accords → MIDI' : 'Audio → MIDI')
       const midiTrack = useDawStore.getState().project.tracks.find((t) => t.id === midiTrackId)
       const midiClipId = uid('clip')
       const mapped = notes.map((n) => ({
@@ -662,7 +666,7 @@ export function Arrangement() {
       const clipDuration = Math.max(clip.duration, last.start + last.duration + 0.1)
       addMidiClip(midiTrackId, {
         id: midiClipId,
-        name: `${clip.name} → MIDI`,
+        name: chords?.length ? `${clip.name} → ${chords.slice(0, 6).map((c) => c.name).join(' ')}` : `${clip.name} → MIDI`,
         start: clip.start,
         duration: clipDuration,
         loopLength: clipDuration,
@@ -677,7 +681,11 @@ export function Arrangement() {
         effectId: null,
       })
       setPianoRollOpen(true)
-      setConvertStatus(`${mapped.length} notes MIDI créées`)
+      setConvertStatus(
+        method === 'chords' && chords
+          ? `Accords reconnus : ${chords.slice(0, 8).map((c) => c.name).join(' · ')}${chords.length > 8 ? ' …' : ''}`
+          : `${mapped.length} notes MIDI créées (${method === 'melody' ? 'mélodie' : 'polyphonie'})`,
+      )
       window.setTimeout(() => setConvertStatus(''), 4000)
     } catch (err) {
       console.error(err)
@@ -1186,10 +1194,34 @@ export function Arrangement() {
             <button
               type="button"
               disabled={!canConvertAudioToMidi}
-              title="Détecter la mélodie (Basic Pitch IA) et créer une piste MIDI"
+              title="Détecte tout seul s'il s'agit d'une voix / d'un sifflement / d'un solo, ou d'accords"
               onClick={() => runMenu('audioToMidi')}
             >
               Convertir en MIDI
+            </button>
+            <button
+              type="button"
+              disabled={!canConvertAudioToMidi}
+              title="Voix, sifflement, instrument seul : suivi de hauteur précis, sans notes parasites"
+              onClick={() => runMenu('audioToMidiMelody')}
+            >
+              Convertir en MIDI · voix / mélodie seule
+            </button>
+            <button
+              type="button"
+              disabled={!canConvertAudioToMidi}
+              title="Reconnaît la grille d'accords (Am, F, C, G7…) et la joue proprement : guitare, piano, morceau entier"
+              onClick={() => runMenu('audioToMidiChords')}
+            >
+              Convertir en MIDI · reconnaître les accords
+            </button>
+            <button
+              type="button"
+              disabled={!canConvertAudioToMidi}
+              title="Toutes les notes jouées, une par une (analyse plus lente)"
+              onClick={() => runMenu('audioToMidiPoly')}
+            >
+              Convertir en MIDI · toutes les notes (polyphonie)
             </button>
             <div className="arr-context-sep" />
             <button type="button" disabled={!hasSelection} onClick={() => runMenu('delete')}>Supprimer</button>

@@ -6,6 +6,7 @@ import {
   isPackReady,
   INSTRUMENT_TO_PACK,
   preloadPackForInstrument,
+  loadSamplePack,
 } from './sampleBank'
 
 type VoiceOpts = {
@@ -28,11 +29,17 @@ type SynthFallback = (
   dur: number,
 ) => { stop: (when?: number) => void }
 
+const preloadPackByName = (pack: string) => loadSamplePack(pack, { concurrency: 8 })
+
 export function registerSampleInstrument(opts: {
   id: string
   name: string
   category: 'keys' | 'bass' | 'pads' | 'drums' | 'lead' | 'strings' | 'guitar' | 'user'
   pack?: string
+  /** Banque de secours (locale) si la principale n'est pas disponible, par ex. hors ligne. */
+  fallbackPack?: string
+  /** Préfère jouer le sample voisin plus aigu (ralenti = plus plein) plutôt que plus grave (accéléré = nasillard). */
+  preferDown?: boolean
   voice?: VoiceOpts | ((pitch: number, vel: number) => VoiceOpts)
   fallback: SynthFallback
 }) {
@@ -43,12 +50,17 @@ export function registerSampleInstrument(opts: {
     category: opts.category,
     createVoice: (ctx, dest, pitch, vel, when, dur) => {
       void preloadPackForInstrument(opts.id)
-      if (!packId || packId === 'drums-kit' || !isPackReady(packId)) {
+      let usePack = packId
+      if (opts.fallbackPack && (!usePack || !isPackReady(usePack))) {
+        void preloadPackByName(opts.fallbackPack)
+        usePack = opts.fallbackPack
+      }
+      if (!usePack || usePack === 'drums-kit' || !isPackReady(usePack)) {
         return opts.fallback(ctx, dest, pitch, vel, when, dur)
       }
-      const nearest = findNearestSample(packId, pitch)
+      const nearest = findNearestSample(usePack, pitch, opts.preferDown)
       if (!nearest) return opts.fallback(ctx, dest, pitch, vel, when, dur)
-      const buf = getCachedBuffer(packId, nearest.file)
+      const buf = getCachedBuffer(usePack, nearest.file)
       if (!buf) return opts.fallback(ctx, dest, pitch, vel, when, dur)
       const voice = typeof opts.voice === 'function' ? opts.voice(pitch, vel) : (opts.voice ?? {})
       return makeSampleVoice(ctx, dest, buf, pitch, nearest.midi, vel, when, dur, voice)

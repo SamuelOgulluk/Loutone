@@ -9,6 +9,8 @@ import {
 } from '@spotify/basic-pitch'
 import * as tf from '@tensorflow/tfjs'
 import { secondsToBeats } from '@/midi/notes'
+import { recogniseChords } from './chordTrack'
+import { transcribeMono } from './pitchTrack'
 
 export type TranscribedNote = {
   pitch: number
@@ -310,17 +312,79 @@ function extractNotes(frames: number[][], onsets: number[][], contours: number[]
   return mergeDuplicateStarts(out)
 }
 
+/**
+ * - melody : voix, sifflement, instrument seul → suivi de hauteur (pYIN), très fiable, instantané
+ * - chords : reconnaissance d'accords (chromagramme) → grille d'accords propre, nommée
+ * - poly   : toutes les notes jouées en même temps → réseau Basic Pitch
+ * - auto   : choisit tout seul selon que la prise est une ligne mélodique claire ou non
+ */
+export type TranscribeMode = 'auto' | 'melody' | 'chords' | 'poly'
+export type TranscribedChord = { name: string; start: number; duration: number }
+export type TranscribeResult = {
+  notes: TranscribedNote[]
+  method: 'melody' | 'chords' | 'poly'
+  /** grille d'accords reconnue (méthode « chords »), en temps */
+  chords?: TranscribedChord[]
+}
+
 export async function transcribeAudioToMidi(
   buffer: AudioBuffer,
   bpm: number,
   onProgress?: (p: number) => void,
-  opts?: { offsetBeats?: number; durationBeats?: number },
-) {
+  opts?: { offsetBeats?: number; durationBeats?: number; mode?: TranscribeMode },
+): Promise<TranscribeResult> {
   onProgress?.(0.03)
   const source =
     opts?.durationBeats && opts.durationBeats > 0
       ? sliceBuffer(buffer, opts.offsetBeats ?? 0, opts.durationBeats, bpm)
       : buffer
+
+  const mode = opts?.mode ?? 'auto'
+  if (mode === 'auto' || mode === 'melody') {
+    const { notes, mono } = await transcribeMono(source)
+    onProgress?.(0.5)
+    if (mode === 'melody' || (mono.score >= 0.6 && notes.length > 0)) {
+      onProgress?.(1)
+      return {
+        method: 'melody',
+        notes: notes.map((n) => ({
+          pitch: n.pitch,
+          start: secondsToBeats(n.start, bpm),
+          duration: Math.max(secondsToBeats(0.05, bpm), secondsToBeats(n.duration, bpm)),
+          velocity: n.velocity,
+        })),
+      }
+    }
+  }
+
+  if (mode === 'chords' || mode === 'auto') {
+    const res = await recogniseChords(source)
+    onProgress?.(0.7)
+    const solid = res.segments.length > 0 && res.score >= 0.82 && res.coverage > 0.6
+    if (mode === 'chords' || solid) {
+      onProgress?.(1)
+      const notes: TranscribedNote[] = []
+      // les changements d'accord tombent sur la grille (¼ de temps) : plus propre à éditer
+      const snap = (b: number) => Math.round(b * 4) / 4
+      for (const seg of res.segments) {
+        const start = snap(secondsToBeats(seg.start, bpm))
+        const duration = Math.max(0.25, snap(secondsToBeats(seg.start + seg.duration, bpm)) - start)
+        seg.pitches.forEach((pitch, i) =>
+          notes.push({ pitch, start, duration: Math.max(0.25, duration * 0.98), velocity: i === 0 ? 92 : 78 }),
+        )
+      }
+      return {
+        method: 'chords',
+        notes,
+        chords: res.segments.map((c) => ({
+          name: c.name,
+          start: snap(secondsToBeats(c.start, bpm)),
+          duration: Math.max(0.25, snap(secondsToBeats(c.start + c.duration, bpm)) - snap(secondsToBeats(c.start, bpm))),
+        })),
+      }
+    }
+  }
+
   const mono = await toMono22050(source)
   onProgress?.(0.1)
 
@@ -350,5 +414,5 @@ export async function transcribeAudioToMidi(
   }))
 
   onProgress?.(1)
-  return notes
+  return { method: 'poly', notes }
 }

@@ -1,0 +1,107 @@
+import { useDawStore } from '@/store/useDawStore'
+import { useModesStore } from '@/store/useModesStore'
+import { getInstrument } from '@/instruments'
+import type { MidiClip } from '@/types/project'
+import { DRUM_PITCH, type DrumLane } from './parser'
+
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+export const midiName = (p: number) => `${NAMES[((p % 12) + 12) % 12]}${Math.floor(p / 12) - 1}`
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'piste'
+
+const r = (n: number) => Math.round(n * 1000) / 1000
+
+function drumLaneOf(pitch: number): DrumLane {
+  if (pitch <= 36) return 'kick'
+  if (pitch <= 40) return 'snare'
+  if (pitch <= 46) return 'hat'
+  if (pitch <= 50) return 'tom1'
+  if (pitch <= 55) return 'tom2'
+  return 'tom3'
+}
+
+function describeDrumClip(clip: MidiClip, bpb: number): string[] | null {
+  const steps = Math.round((clip.duration / 0.25))
+  if (steps > 16 * 16) return null
+  const lanes = new Map<DrumLane, string[]>()
+  for (const n of clip.notes) {
+    const idx = n.start / 0.25
+    if (Math.abs(idx - Math.round(idx)) > 0.05) return null // pas sur la grille : description note par note
+    const lane = drumLaneOf(n.pitch)
+    if (!lanes.has(lane)) lanes.set(lane, Array(steps).fill('.'))
+    lanes.get(lane)![Math.round(idx)] = n.velocity >= 112 ? 'X' : n.velocity < 70 ? 'o' : 'x'
+  }
+  void bpb
+  const out: string[] = []
+  for (const lane of Object.keys(DRUM_PITCH) as DrumLane[]) {
+    const arr = lanes.get(lane)
+    if (!arr) continue
+    const bars: string[] = []
+    for (let i = 0; i < arr.length; i += 16) bars.push(arr.slice(i, i + 16).join(''))
+    out.push(`  ${lane} ${bars.join('|')}`)
+  }
+  return out
+}
+
+/** L'état du projet, écrit dans le langage lui-même : l'IA peut le relire puis le modifier. */
+export function describeProject(): string {
+  const { project } = useDawStore.getState()
+  const modes = useModesStore.getState()
+  const bpb = project.timeSignature.numerator
+  const lines: string[] = []
+  lines.push(`title ${project.name || 'Sans titre'}`)
+  lines.push(`tempo ${project.bpm}`)
+  lines.push(`time ${bpb}/${project.timeSignature.denominator}`)
+  lines.push(`key ${modes.key.tonic} ${modes.key.mode === 'maj' ? 'major' : 'minor'}`)
+  if (project.loopEnabled) lines.push(`loop ${r(project.loopStart / bpb + 1)} ${r(project.loopEnd / bpb)}`)
+  const used = new Set<string>()
+  for (const t of project.tracks) {
+    if (t.type !== 'midi') continue
+    let id = slug(t.name)
+    while (used.has(id)) id += '2'
+    used.add(id)
+    const inst = t.instrumentId ?? 'piano'
+    lines.push('', `track ${id} ${inst} "${t.name}"`)
+    const mix: string[] = []
+    if (t.volume !== 1) mix.push(`vol=${r(t.volume)}`)
+    if (t.pan) mix.push(`pan=${r(t.pan)}`)
+    if (t.mute) mix.push('mute')
+    if (t.solo) mix.push('solo')
+    if (mix.length) lines.push(`mix ${id} ${mix.join(' ')}`)
+    for (const e of t.effects) {
+      const p = Object.entries(e.params as Record<string, unknown>)
+        .filter(([k, v]) => k !== 'enabled' && typeof v === 'number')
+        .map(([k, v]) => `${k}=${r(v as number)}`)
+      lines.push(`fx ${id} ${e.type}${p.length ? ' ' + p.join(' ') : ''}`)
+    }
+    for (const c of [...t.midiClips].sort((a, b) => a.start - b.start)) {
+      lines.push(`clip ${id} ${r(c.start / bpb + 1)} ${r(c.duration / bpb)} "${c.name}"`)
+      const drum = inst === 'drums' ? describeDrumClip(c, bpb) : null
+      if (drum) {
+        lines.push(...drum)
+        continue
+      }
+      const max = 160
+      for (const n of c.notes.slice(0, max)) {
+        lines.push(`  note ${midiName(n.pitch)} ${r(n.start)} ${r(n.duration)} vel=${n.velocity}`)
+      }
+      if (c.notes.length > max) lines.push(`  # … ${c.notes.length - max} notes de plus`)
+    }
+  }
+  const a = modes.accomp
+  lines.push('', '# Structure (vue Modes)', `groove ${modes.grooveId}`)
+  lines.push(`accomp ${a.style} bass=${a.bass} voicing=${a.voicing} octave=${a.octave} feel=${a.feel}${a.swing ? ' swing' : ''}`, 'sections clear')
+  lines.push(`# melody ${modes.melody.style} density=${modes.melody.density} range=${modes.melody.range} inst=${modes.melody.instrument} seed=${modes.melody.seed}`)
+  for (const s of modes.sections) {
+    const toks = s.tokens.map((t, i) => (s.beats ? `${t}:${r(s.beats[i] ?? bpb)}` : t))
+    lines.push(`section ${s.kind} ${s.bars} ${toks.join(' ')}${s.style ? ` style=${s.style}` : ''}`)
+  }
+  void getInstrument
+  return lines.join('\n')
+}
