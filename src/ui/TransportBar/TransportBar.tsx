@@ -3,11 +3,16 @@ import { createPortal } from 'react-dom'
 import { useDawStore } from '@/store/useDawStore'
 import { audioEngine } from '@/audio/engine'
 import { togglePlay, stopTransport } from '@/ui/hooks/useTransport'
-import { THEME_IDS, THEME_LABELS, applyTheme, getStoredTheme } from '@/ui/theme'
 import { LayoutDock } from '@/ui/layout/Workspace'
 import { ExportDialog } from '@/ui/ExportDialog/ExportDialog'
 import { PositionBubbles } from '@/ui/TransportBar/PositionBubbles'
 import { uid } from '@/types/project'
+import {
+  loadDemoWithConfirm,
+  newProjectWithConfirm,
+  openProjectFromDisk,
+  saveCurrentProject,
+} from '@/project/actions'
 import type { VoiceRecorder } from '@/audio/voiceRecorder'
 import { MicCaptureError } from '@/audio/voiceRecorder'
 
@@ -38,16 +43,12 @@ export function TransportBar() {
   const mainView = useDawStore((s) => s.mainView)
   const setMainView = useDawStore((s) => s.setMainView)
   const setName = useDawStore((s) => s.setName)
-  const newProject = useDawStore((s) => s.newProject)
-  const loadDemo = useDawStore((s) => s.loadDemo)
-  const setProject = useDawStore((s) => s.setProject)
   const addBlankTrack = useDawStore((s) => s.addBlankTrack)
   const addAudioClip = useDawStore((s) => s.addAudioClip)
   const setSelection = useDawStore((s) => s.setSelection)
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 })
-  const [theme, setTheme] = useState(getStoredTheme)
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
   const [exportStatus, setExportStatus] = useState('')
   const [voiceRecording, setVoiceRecording] = useState(false)
@@ -273,7 +274,7 @@ export function TransportBar() {
       </div>
 
       {(voiceStatus || exportStatus) && (
-        <span className="text-[11px] text-[var(--muted)] mono max-w-[14rem] truncate" title={voiceStatus || exportStatus}>
+        <span className="tb-status text-[11px] text-[var(--muted)] mono max-w-[14rem] truncate" title={voiceStatus || exportStatus}>
           {voiceStatus || exportStatus}
         </span>
       )}
@@ -385,21 +386,17 @@ export function TransportBar() {
             >
               Éditeur MIDI
             </button>
-            <button type="button" role="menuitem" onClick={() => newProject()} title="Nouveau (Ctrl+N)">
+            <button type="button" role="menuitem" onClick={() => newProjectWithConfirm()} title="Nouveau (Ctrl+N)">
               Nouveau
             </button>
-            <button type="button" role="menuitem" onClick={() => loadDemo()}>
+            <button type="button" role="menuitem" onClick={() => loadDemoWithConfirm()}>
               Démo
             </button>
             <button
               type="button"
               role="menuitem"
               title="Importer un projet JSON (Ctrl+O)"
-              onClick={async () => {
-                const { loadProjectFromFile } = await import('@/project/io')
-                const p = await loadProjectFromFile()
-                if (p) setProject(p)
-              }}
+              onClick={() => void openProjectFromDisk()}
             >
               Importer un projet
             </button>
@@ -408,10 +405,7 @@ export function TransportBar() {
               role="menuitem"
               className="tb-menu-accent"
               title="Sauver (Ctrl+S)"
-              onClick={async () => {
-                const { saveProjectToFile } = await import('@/project/io')
-                await saveProjectToFile(project)
-              }}
+              onClick={() => void saveCurrentProject()}
             >
               Sauver
             </button>
@@ -475,22 +469,6 @@ export function TransportBar() {
               <button type="button" role="menuitem" className={metronome ? 'tb-menu-active' : ''} onClick={() => setMetronome(!metronome)}>
                 Métronome
               </button>
-            </div>
-            <div className="tb-menu-sep" />
-            <div className="tb-menu-theme-slot">
-              <span className="tb-menu-hint">Thème</span>
-              {THEME_IDS.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={theme === id}
-                  className={theme === id ? 'tb-menu-active' : ''}
-                  onClick={() => setTheme(applyTheme(id))}
-                >
-                  {THEME_LABELS[id]}
-                </button>
-              ))}
             </div>
           </div>,
           document.body,

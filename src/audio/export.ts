@@ -11,6 +11,7 @@ import {
   sortPoints,
 } from './automation'
 import { audioEngine } from './engine'
+import { downloadBlob, isTauri } from '@/util/download'
 
 const TAIL_SEC = 1.5
 const DEFAULT_BEATS = 16
@@ -346,43 +347,25 @@ export async function exportProject(project: Project, options: ExportOptions = D
     filters = [{ name: 'FLAC', extensions: ['flac'] }]
   }
 
-  await saveAudioBlob(blob, filename, filters)
-  return blob
+  return saveAudioBlob(blob, filename, filters)
 }
 
-export async function exportProjectWav(project: Project) {
-  return exportProject(project, { ...DEFAULT_EXPORT_OPTIONS, format: 'wav' })
-}
-
-export async function exportProjectMp3(project: Project) {
-  return exportProject(project, { ...DEFAULT_EXPORT_OPTIONS, format: 'mp3' })
-}
 
 async function saveAudioBlob(
   blob: Blob,
   defaultPath: string,
   filters: { name: string; extensions: string[] }[],
 ) {
-  try {
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const { writeFile } = await import('@tauri-apps/plugin-fs')
-    const path = await save({ defaultPath, filters })
-    if (!path) return false
-    await writeFile(path, new Uint8Array(await blob.arrayBuffer()))
-    return true
-  } catch {
+  if (!isTauri()) {
     downloadBlob(blob, defaultPath)
     return true
   }
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+  const { save } = await import('@tauri-apps/plugin-dialog')
+  const { writeFile } = await import('@tauri-apps/plugin-fs')
+  const path = await save({ defaultPath, filters })
+  if (!path) return false
+  await writeFile(path, new Uint8Array(await blob.arrayBuffer()))
+  return true
 }
 
 function floatToInt16(sample: number) {

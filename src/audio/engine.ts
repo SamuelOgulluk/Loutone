@@ -145,7 +145,7 @@ export class AudioEngine {
     const audible = anySolo ? track.solo : !track.mute
     nodes.muteGain.gain.value = audible ? 1 : 0
     nodes.panner.pan.value = track.pan
-    nodes.fx.rebuild(track.effects)
+    nodes.fx.update(track.effects)
     this.applyAutomationNow(track, nodes, project.bpm)
   }
 
@@ -293,8 +293,8 @@ export class AudioEngine {
   }
 
   stop() {
-    this.pause()
     this.beat = 0
+    this.pause()
     this.worklet?.port.postMessage({ type: 'stop' })
     this.onPos?.(0)
   }
@@ -606,11 +606,16 @@ export class AudioEngine {
     })
   }
 
-  async exportWav() {
-    if (!this.project) return null
-    const { bounceProject, encodeWav } = await import('./export')
-    const rendered = await bounceProject(this.project)
-    return encodeWav(rendered)
+  /** Joue brièvement une note pour l'écoute (clic dans le piano roll, etc.). */
+  async auditionNote(trackId: string, pitch: number, velocity = 100, seconds = 0.35) {
+    await this.resume()
+    if (!this.ctx || !this.master) return
+    const track = this.project?.tracks.find((t) => t.id === trackId)
+    if (!track || track.type !== 'midi') return
+    const inst = getInstrument(track.instrumentId ?? 'piano')
+    if (!inst) return
+    const dest = this.tracks.get(trackId)?.input ?? this.master
+    inst.createVoice(this.ctx, dest, pitch, velocity, this.ctx.currentTime + 0.01, seconds)
   }
 }
 

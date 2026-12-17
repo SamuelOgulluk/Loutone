@@ -60,10 +60,32 @@ const ZOOM_MIN = 12
 const ZOOM_MAX = 120
 const ZOOM_WHEEL_FACTOR = 1.12
 
+/** Tête de lecture isolée : seule elle se re-rend à chaque image, pas toute la timeline. */
+function Playhead({ zoom, scrollRef }: { zoom: number; scrollRef: React.RefObject<HTMLDivElement | null> }) {
+  const positionBeat = useDawStore((s) => s.positionBeat)
+  const playing = useDawStore((s) => s.playing)
+  const x = positionBeat * zoom
+
+  // Suit la lecture : fait défiler la vue quand la tête sort de la zone visible
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!playing || !el) return
+    if (x > el.scrollLeft + el.clientWidth - 24 || x < el.scrollLeft) {
+      el.scrollLeft = Math.max(0, x - 48)
+    }
+  }, [x, playing, scrollRef])
+
+  return (
+    <div
+      className="playhead absolute top-0 bottom-0 w-px bg-[var(--accent)] z-20 pointer-events-none"
+      style={{ left: x }}
+    />
+  )
+}
+
 export function Arrangement() {
   const project = useDawStore((s) => s.project)
   const zoom = useDawStore((s) => s.zoom)
-  const positionBeat = useDawStore((s) => s.positionBeat)
   const selection = useDawStore((s) => s.selection)
   const clipClipboard = useDawStore((s) => s.clipClipboard)
   const setSelection = useDawStore((s) => s.setSelection)
@@ -94,6 +116,7 @@ export function Arrangement() {
   const toggleAutomationOpen = useDawStore((s) => s.toggleAutomationOpen)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const headerColRef = useRef<HTMLDivElement>(null)
   const zoomScrollLeftRef = useRef<number | null>(null)
   const [fxDropTrackId, setFxDropTrackId] = useState<string | null>(null)
   const lanesRef = useRef<HTMLDivElement>(null)
@@ -129,7 +152,12 @@ export function Arrangement() {
     updateTrack(track.id, { height: TRACK_COMPACT_H })
   }
 
-  const beats = Math.max(project.lengthBeats, project.loopEnd + 8)
+  let lastClipEnd = 0
+  for (const t of project.tracks) {
+    for (const c of t.midiClips) lastClipEnd = Math.max(lastClipEnd, c.start + c.duration)
+    for (const c of t.audioClips) lastClipEnd = Math.max(lastClipEnd, c.start + c.duration)
+  }
+  const beats = Math.max(project.lengthBeats, project.loopEnd + 8, lastClipEnd + 8)
   const width = beats * zoom
   const barW = project.timeSignature.numerator * zoom
   const selectedSet = new Set(selection.selectedClipIds)
@@ -291,7 +319,14 @@ export function Arrangement() {
       const file = e.dataTransfer.files?.[0]
       if (!file || !/\.(wav|mp3|ogg|flac|m4a)$/i.test(file.name)) return
       const key = uid('buf')
-      const buffer = await audioEngine.loadAudioFile(key, file)
+      let buffer: AudioBuffer
+      try {
+        buffer = await audioEngine.loadAudioFile(key, file)
+      } catch (err) {
+        console.error(err)
+        window.alert(`Impossible de décoder « ${file.name} ».`)
+        return
+      }
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
       const x = e.clientX - rect.left
       const start = snapBeat(Math.max(0, x / zoom))
@@ -660,6 +695,8 @@ export function Arrangement() {
     : selection.clipId
       ? [selection.clipId]
       : []
+  // Lu à la demande (menu ouvert) pour ne pas abonner toute la timeline à la position
+  const positionBeat = contextMenu ? useDawStore.getState().positionBeat : 0
   const canSplitAtPlayhead = selectedIds.some((id) => {
     for (const track of project.tracks) {
       const clip = track.midiClips.find((c) => c.id === id) ?? track.audioClips.find((c) => c.id === id)
@@ -737,7 +774,16 @@ export function Arrangement() {
         )}
       </div>
       <div className="flex flex-1 min-h-0 min-w-0">
-        <div className="arr-track-col shrink-0 border-r border-[var(--line)] overflow-y-auto">
+        <div
+          ref={headerColRef}
+          className="arr-track-col shrink-0 border-r border-[var(--line)] overflow-y-hidden"
+          onWheel={(e) => {
+            // Les en-têtes suivent le défilement vertical de la timeline
+            if (scrollRef.current) scrollRef.current.scrollTop += e.deltaY
+          }}
+        >
+          {/* Même hauteur que la règle de la timeline, pour aligner pistes et clips */}
+          <div className="sticky top-0 z-10 h-7 shrink-0 border-b border-[var(--line)] bg-[var(--bg-1)]" />
           {project.tracks.map((track) => {
             const autoOpen = openSet.has(track.id)
             const compact = track.height <= TRACK_COMPACT_H + 2
@@ -795,7 +841,7 @@ export function Arrangement() {
                   )}
                 </div>
                 <div className="arr-track-meta flex items-center gap-1 min-w-0">
-                  <span className="text-[10px] text-[var(--muted)] mono truncate min-w-0 max-w-[4.5rem]" title={
+                  <span className="text-[10px] text-[var(--muted)] mono truncate min-w-0 max-w-[3.5rem]" title={
                     track.type === 'midi'
                       ? track.instrumentId
                         ? getInstrument(track.instrumentId)?.name ?? track.instrumentId
@@ -809,7 +855,7 @@ export function Arrangement() {
                       : 'audio'}
                   </span>
                   <div
-                    className="arr-track-mix flex flex-col gap-0.5 flex-1 min-w-[4.5rem]"
+                    className="arr-track-mix flex flex-col gap-0.5 flex-1 min-w-[3.5rem]"
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => e.stopPropagation()}
                   >
@@ -904,7 +950,13 @@ export function Arrangement() {
             </button>
           </div>
         </div>
-        <div ref={scrollRef} className="flex-1 overflow-auto relative">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-auto relative"
+          onScroll={(e) => {
+            if (headerColRef.current) headerColRef.current.scrollTop = e.currentTarget.scrollTop
+          }}
+        >
           <div className="relative" style={{ width, minHeight: '100%' }}>
             <div
               ref={rulerRef}
@@ -1105,10 +1157,7 @@ export function Arrangement() {
                 />
               )}
             </div>
-            <div
-              className="playhead absolute top-0 bottom-0 w-px bg-[var(--accent)] z-20 pointer-events-none"
-              style={{ left: positionBeat * zoom }}
-            />
+            <Playhead zoom={zoom} scrollRef={scrollRef} />
           </div>
         </div>
       </div>
@@ -1251,7 +1300,7 @@ function MiniNotes({
   const iterations = Math.max(1, Math.ceil(duration / loopLen))
   const drawn: { start: number; duration: number; pitch: number; key: string }[] = []
   for (let iter = 0; iter < iterations; iter++) {
-    for (const n of notes) {
+    for (const [idx, n] of notes.entries()) {
       if (n.start >= loopLen) continue
       const start = iter * loopLen + n.start
       if (start >= duration) continue
@@ -1259,7 +1308,7 @@ function MiniNotes({
         start,
         duration: Math.min(n.duration, duration - start),
         pitch: n.pitch,
-        key: `${iter}-${n.start}-${n.pitch}`,
+        key: `${iter}-${idx}`,
       })
     }
   }

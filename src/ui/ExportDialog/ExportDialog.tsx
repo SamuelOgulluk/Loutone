@@ -50,9 +50,13 @@ export function ExportDialog({ open, project, onClose, onStatus }: Props) {
     setBusy(true)
     onStatus(`Export ${opts.format.toUpperCase()}…`)
     try {
-      await exportProject(project, opts)
-      onStatus(`${EXPORT_FORMAT_LABELS[opts.format]} exporté`)
-      onClose()
+      const saved = await exportProject(project, opts)
+      if (saved) {
+        onStatus(`${EXPORT_FORMAT_LABELS[opts.format]} exporté`)
+        onClose()
+      } else {
+        onStatus('Export annulé')
+      }
     } catch (err) {
       console.error(err)
       const detail = err instanceof Error ? err.message : String(err)

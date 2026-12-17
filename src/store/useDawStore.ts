@@ -100,7 +100,7 @@ type DawState = {
   redo: () => void
   addMidiTrack: (instrumentId: string, name?: string) => void
   addAudioTrack: (name?: string) => void
-  addBlankTrack: (type?: 'midi' | 'audio') => void
+  addBlankTrack: (type?: 'midi' | 'audio', name?: string) => void
   assignInstrument: (trackId: string, instrumentId: string, name?: string) => void
   updateTrack: (trackId: string, patch: Partial<Track>) => void
   removeTrack: (trackId: string) => void
@@ -147,11 +147,8 @@ function emptySelection(): Selection {
   return { trackId: null, clipId: null, selectedClipIds: [], noteIds: [], effectId: null }
 }
 
-function withSync(get: () => DawState, project: Project) {
-  queueMicrotask(() => {
-    audioEngine.syncProject(project)
-    get().setPlaying(get().playing)
-  })
+function withSync(project: Project) {
+  queueMicrotask(() => audioEngine.syncProject(project))
   return project
 }
 
@@ -283,6 +280,47 @@ function recordHistory(get: () => DawState, set: (partial: Partial<DawState>) =>
   })
 }
 
+/** Retire de la sélection les pistes/clips/notes qui n'existent plus (après undo/redo, par ex.). */
+function sanitizeSelection(selection: Selection, project: Project): Selection {
+  const track = project.tracks.find((t) => t.id === selection.trackId)
+  const clipExists = (id: string) =>
+    project.tracks.some(
+      (t) => t.midiClips.some((c) => c.id === id) || t.audioClips.some((c) => c.id === id),
+    )
+  const selectedClipIds = selection.selectedClipIds.filter(clipExists)
+  const clipId = selection.clipId && clipExists(selection.clipId) ? selection.clipId : (selectedClipIds[0] ?? null)
+  const clip = track?.midiClips.find((c) => c.id === clipId)
+  const noteIds = clip ? selection.noteIds.filter((id) => clip.notes.some((n) => n.id === id)) : []
+  const effectId = track?.effects.some((e) => e.id === selection.effectId) ? selection.effectId : null
+  return { trackId: track ? track.id : null, clipId, selectedClipIds, noteIds, effectId }
+}
+
+function makeTrack(
+  index: number,
+  opts: { type: 'midi' | 'audio'; name: string; instrumentId: string | null; withClip?: boolean },
+): Track {
+  const color = TRACK_COLORS[index % TRACK_COLORS.length]
+  return {
+    id: uid('trk'),
+    name: opts.name,
+    type: opts.type,
+    color,
+    height: 64,
+    volume: 0.85,
+    pan: 0,
+    mute: false,
+    solo: false,
+    arm: false,
+    instrumentId: opts.instrumentId,
+    effects: [],
+    automation: [],
+    audioClips: [],
+    midiClips: opts.withClip
+      ? [{ id: uid('clip'), name: 'Clip', start: 0, duration: 8, loopLength: 8, notes: [], color }]
+      : [],
+  }
+}
+
 function clearHistoryStacks() {
   return {
     past: [] as Project[],
@@ -316,8 +354,11 @@ export const useDawStore = create<DawState>((set, get) => ({
   automationTarget: 'volume',
   automationOpenIds: [],
   setProject: (project) => {
+    audioEngine.stop()
     set({
-      project: withSync(get, project),
+      playing: false,
+      positionBeat: 0,
+      project: withSync(project),
       selection: { ...emptySelection(), trackId: project.tracks[0]?.id ?? null },
       automationOpenIds: [],
       ...clearHistoryStacks(),
@@ -326,7 +367,7 @@ export const useDawStore = create<DawState>((set, get) => ({
   newProject: () => get().setProject(createEmptyProject()),
   loadDemo: () => get().setProject(createDemoProject()),
   setName: (name) => {
-    recordHistory(get, set)
+    recordHistory(get, set, 'project-name')
     set((s) => ({ project: { ...s.project, name } }))
   },
   setBpm: (bpm) => {
@@ -338,7 +379,9 @@ export const useDawStore = create<DawState>((set, get) => ({
   },
   setTimeSignature: (numerator, denominator) => {
     recordHistory(get, set)
-    set((s) => ({ project: { ...s.project, timeSignature: { numerator, denominator } } }))
+    const project = { ...get().project, timeSignature: { numerator, denominator } }
+    set({ project })
+    audioEngine.syncProject(project)
   },
   setLoop: (enabled, start, end) => {
     recordHistory(get, set, 'loop')
@@ -430,7 +473,8 @@ export const useDawStore = create<DawState>((set, get) => ({
     const past = s.past.slice(0, -1)
     const future = [cloneProject(s.project), ...s.future].slice(0, HISTORY_LIMIT)
     set({
-      project: withSync(get, previous),
+      project: withSync(previous),
+      selection: sanitizeSelection(s.selection, previous),
       past,
       future,
       historyCoalesceKey: null,
@@ -444,7 +488,8 @@ export const useDawStore = create<DawState>((set, get) => ({
     const future = s.future.slice(1)
     const past = [...s.past, cloneProject(s.project)].slice(-HISTORY_LIMIT)
     set({
-      project: withSync(get, next),
+      project: withSync(next),
+      selection: sanitizeSelection(s.selection, next),
       past,
       future,
       historyCoalesceKey: null,
@@ -454,93 +499,30 @@ export const useDawStore = create<DawState>((set, get) => ({
   addMidiTrack: (instrumentId, name) => {
     recordHistory(get, set)
     const s = get()
-    const color = TRACK_COLORS[s.project.tracks.length % TRACK_COLORS.length]
-    const clipId = uid('clip')
-    const track: Track = {
-      id: uid('trk'),
-      name: name ?? instrumentId,
+    const track = makeTrack(s.project.tracks.length, {
       type: 'midi',
-      color,
-      height: 64,
-      volume: 0.85,
-      pan: 0,
-      mute: false,
-      solo: false,
-      arm: false,
+      name: name ?? instrumentId,
       instrumentId,
-      effects: [],
-      automation: [],
-      audioClips: [],
-      midiClips: [
-        {
-          id: clipId,
-          name: 'Clip',
-          start: 0,
-          duration: 8,
-          loopLength: 8,
-          notes: [],
-          color,
-        },
-      ],
-    }
-    const project = { ...s.project, tracks: [...s.project.tracks, track] }
+      withClip: true,
+    })
+    const clipId = track.midiClips[0].id
     set({
-      project: withSync(get, project),
+      project: withSync({ ...s.project, tracks: [...s.project.tracks, track] }),
       selection: { trackId: track.id, clipId, selectedClipIds: [clipId], noteIds: [], effectId: null },
     })
   },
-  addAudioTrack: (name) => {
+  addAudioTrack: (name) => get().addBlankTrack('audio', name),
+  addBlankTrack: (type = 'midi', name) => {
     recordHistory(get, set)
     const s = get()
-    const color = TRACK_COLORS[s.project.tracks.length % TRACK_COLORS.length]
-    const track: Track = {
-      id: uid('trk'),
-      name: name ?? 'Audio',
-      type: 'audio',
-      color,
-      height: 64,
-      volume: 0.85,
-      pan: 0,
-      mute: false,
-      solo: false,
-      arm: false,
-      instrumentId: null,
-      effects: [],
-      automation: [],
-      audioClips: [],
-      midiClips: [],
-    }
-    const project = { ...s.project, tracks: [...s.project.tracks, track] }
-    set({
-      project: withSync(get, project),
-      selection: { trackId: track.id, clipId: null, selectedClipIds: [], noteIds: [], effectId: null },
-    })
-  },
-  addBlankTrack: (type = 'midi') => {
-    recordHistory(get, set)
-    const s = get()
-    const color = TRACK_COLORS[s.project.tracks.length % TRACK_COLORS.length]
     const isAudio = type === 'audio'
-    const track: Track = {
-      id: uid('trk'),
-      name: isAudio ? 'Audio' : 'Piste',
-      type: isAudio ? 'audio' : 'midi',
-      color,
-      height: 64,
-      volume: 0.85,
-      pan: 0,
-      mute: false,
-      solo: false,
-      arm: false,
+    const track = makeTrack(s.project.tracks.length, {
+      type,
+      name: name ?? (isAudio ? 'Audio' : 'Piste'),
       instrumentId: null,
-      effects: [],
-      automation: [],
-      audioClips: [],
-      midiClips: [],
-    }
-    const project = { ...s.project, tracks: [...s.project.tracks, track] }
+    })
     set({
-      project: withSync(get, project),
+      project: withSync({ ...s.project, tracks: [...s.project.tracks, track] }),
       selection: { trackId: track.id, clipId: null, selectedClipIds: [], noteIds: [], effectId: null },
     })
   },
@@ -573,7 +555,7 @@ export const useDawStore = create<DawState>((set, get) => ({
       ),
     }
     set({
-      project: withSync(get, project),
+      project: withSync(project),
       selection: {
         ...s.selection,
         trackId,
@@ -584,7 +566,7 @@ export const useDawStore = create<DawState>((set, get) => ({
   updateTrack: (trackId, patch) => {
     const keys = Object.keys(patch)
     const coalesce =
-      keys.length === 1 && (keys[0] === 'volume' || keys[0] === 'pan' || keys[0] === 'height')
+      keys.length === 1 && (keys[0] === 'volume' || keys[0] === 'pan' || keys[0] === 'height' || keys[0] === 'name')
         ? `track-${trackId}-${keys[0]}`
         : keys.length === 1 && keys[0] === 'effects'
           ? `track-${trackId}-fx`
@@ -594,14 +576,14 @@ export const useDawStore = create<DawState>((set, get) => ({
       ...get().project,
       tracks: get().project.tracks.map((t) => (t.id === trackId ? { ...t, ...patch } : t)),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   removeTrack: (trackId) => {
     recordHistory(get, set)
     const project = { ...get().project, tracks: get().project.tracks.filter((t) => t.id !== trackId) }
     const sel = get().selection
     set({
-      project: withSync(get, project),
+      project: withSync(project),
       selection: sel.trackId === trackId ? emptySelection() : sel,
       automationOpenIds: get().automationOpenIds.filter((id) => id !== trackId),
     })
@@ -615,7 +597,7 @@ export const useDawStore = create<DawState>((set, get) => ({
         t.id === trackId ? { ...t, midiClips: [...t.midiClips, full] } : t,
       ),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   updateMidiClip: (trackId, clipId, patch) => {
     recordHistory(get, set, 'clip-edit')
@@ -627,7 +609,7 @@ export const useDawStore = create<DawState>((set, get) => ({
           : t,
       ),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   addAudioClip: (trackId, clip) => {
     recordHistory(get, set)
@@ -638,7 +620,7 @@ export const useDawStore = create<DawState>((set, get) => ({
         t.id === trackId ? { ...t, audioClips: [...t.audioClips, full] } : t,
       ),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   updateAudioClip: (trackId, clipId, patch) => {
     recordHistory(get, set, 'clip-edit')
@@ -650,7 +632,7 @@ export const useDawStore = create<DawState>((set, get) => ({
           : t,
       ),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   removeClip: (trackId, clipId) => {
     recordHistory(get, set)
@@ -669,7 +651,7 @@ export const useDawStore = create<DawState>((set, get) => ({
     const sel = get().selection
     const selectedClipIds = sel.selectedClipIds.filter((id) => id !== clipId)
     set({
-      project: withSync(get, project),
+      project: withSync(project),
       selection: {
         ...sel,
         clipId: sel.clipId === clipId ? (selectedClipIds[0] ?? null) : sel.clipId,
@@ -688,7 +670,7 @@ export const useDawStore = create<DawState>((set, get) => ({
       audioClips: t.audioClips.filter((c) => !ids.has(c.id)),
     }))
     set({
-      project: withSync(get, next),
+      project: withSync(next),
       selection: { ...selection, clipId: null, selectedClipIds: [], noteIds: [] },
     })
   },
@@ -745,7 +727,7 @@ export const useDawStore = create<DawState>((set, get) => ({
     }
     const next = { ...project, tracks }
     set({
-      project: withSync(get, next),
+      project: withSync(next),
       selection: {
         trackId: focusTrack,
         clipId: newIds[newIds.length - 1] ?? null,
@@ -805,7 +787,7 @@ export const useDawStore = create<DawState>((set, get) => ({
       ),
     }
     set({
-      project: withSync(get, nextProject),
+      project: withSync(nextProject),
       selection: {
         ...selection,
         noteIds: newNotes.map((n) => n.id),
@@ -840,7 +822,7 @@ export const useDawStore = create<DawState>((set, get) => ({
       }
     }
     set({
-      project: withSync(get, { ...project, tracks }),
+      project: withSync({ ...project, tracks }),
       selection: {
         trackId: refs[0]?.track.id ?? selection.trackId,
         clipId: newIds[newIds.length - 1] ?? null,
@@ -909,7 +891,7 @@ export const useDawStore = create<DawState>((set, get) => ({
     if (!newIds.length) return
     recordHistory(get, set)
     set({
-      project: withSync(get, { ...project, tracks }),
+      project: withSync({ ...project, tracks }),
       selection: {
         ...selection,
         clipId: newIds[newIds.length - 1] ?? null,
@@ -934,7 +916,7 @@ export const useDawStore = create<DawState>((set, get) => ({
         ),
       })),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   addNote: (trackId, clipId, note) => {
     const full = { ...note, id: note.id ?? uid('note') }
@@ -1009,7 +991,7 @@ export const useDawStore = create<DawState>((set, get) => ({
           : t,
       ),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   removeEffect: (trackId, effectId) => {
     const track = get().project.tracks.find((t) => t.id === trackId)
@@ -1067,7 +1049,7 @@ export const useDawStore = create<DawState>((set, get) => ({
     set({
       automationTarget: mode,
       automationOpenIds: openIds,
-      project: withSync(get, project),
+      project: withSync(project),
     })
   },
   toggleAutomationOpen: (trackId) => {
@@ -1082,7 +1064,7 @@ export const useDawStore = create<DawState>((set, get) => ({
           ...get().project,
           tracks: get().project.tracks.map((t) => (t.id === trackId ? withEnsuredLane(t, target) : t)),
         }
-        set({ project: withSync(get, project) })
+        set({ project: withSync(project) })
       }
     }
   },
@@ -1116,7 +1098,7 @@ export const useDawStore = create<DawState>((set, get) => ({
     const openIds = get().automationOpenIds.includes(trackId)
       ? get().automationOpenIds
       : [...get().automationOpenIds, trackId]
-    set({ project: withSync(get, project), automationOpenIds: openIds })
+    set({ project: withSync(project), automationOpenIds: openIds })
   },
   updateAutomationPoint: (trackId, pointId, patch, coalesce) => {
     const track = get().project.tracks.find((t) => t.id === trackId)
@@ -1142,7 +1124,7 @@ export const useDawStore = create<DawState>((set, get) => ({
         }
       }),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   removeAutomationPoint: (trackId, pointId) => {
     const track = get().project.tracks.find((t) => t.id === trackId)
@@ -1161,7 +1143,7 @@ export const useDawStore = create<DawState>((set, get) => ({
         }
       }),
     }
-    set({ project: withSync(get, project) })
+    set({ project: withSync(project) })
   },
   syncEngine: () => audioEngine.syncProject(get().project),
 }))

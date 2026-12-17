@@ -1135,6 +1135,7 @@ export const EFFECT_DND_MIME = 'application/x-soft-effect'
 export class EffectChain {
   private nodes: EffectNodes[] = []
   private effectIds: string[] = []
+  private effectTypes: string[] = []
   readonly input: GainNode
   readonly output: GainNode
   private ctx: AudioContext
@@ -1150,6 +1151,7 @@ export class EffectChain {
     for (const n of this.nodes) n.dispose()
     this.nodes = []
     this.effectIds = []
+    this.effectTypes = []
     try {
       this.input.disconnect()
     } catch { /* */ }
@@ -1158,14 +1160,19 @@ export class EffectChain {
       const node = createEffect(this.ctx, fx.type, { ...fx.params })
       this.nodes.push(node)
       this.effectIds.push(fx.id)
+      this.effectTypes.push(fx.type)
       prev.connect(node.input)
       prev = node.output
     }
     prev.connect(this.output)
   }
 
+  /** Met à jour les paramètres sur place ; reconstruit la chaîne seulement si sa structure change. */
   update(effects: TrackEffect[]) {
-    if (effects.length !== this.nodes.length) {
+    const sameShape =
+      effects.length === this.nodes.length &&
+      effects.every((fx, i) => fx.id === this.effectIds[i] && fx.type === this.effectTypes[i])
+    if (!sameShape) {
       this.rebuild(effects)
       return
     }
@@ -1182,6 +1189,7 @@ export class EffectChain {
     for (const n of this.nodes) n.dispose()
     this.nodes = []
     this.effectIds = []
+    this.effectTypes = []
     try {
       this.input.disconnect()
       this.output.disconnect()

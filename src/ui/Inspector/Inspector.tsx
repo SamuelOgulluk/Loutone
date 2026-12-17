@@ -8,6 +8,33 @@ const FX_LABELS = Object.fromEntries(EFFECT_CATALOG.map((e) => [e.type, e.label]
   string
 >
 
+const PARAM_LABELS: Record<string, string> = {
+  mix: 'Mix',
+  decay: 'Durée',
+  time: 'Temps',
+  feedback: 'Retour',
+  threshold: 'Seuil',
+  ratio: 'Ratio',
+  attack: 'Attaque',
+  release: 'Relâche',
+  low: 'Graves',
+  mid: 'Médiums',
+  high: 'Aigus',
+  amount: 'Quantité',
+  speed: 'Vitesse',
+  carrier: 'Porteuse',
+  depth: 'Profondeur',
+  frequency: 'Fréquence',
+  rate: 'Vitesse',
+  drive: 'Drive',
+  tone: 'Timbre',
+  bits: 'Bits',
+  cutoff: 'Coupure',
+  resonance: 'Résonance',
+  wow: 'Wow',
+  crush: 'Crush',
+}
+
 export function Inspector() {
   const project = useDawStore((s) => s.project)
   const selection = useDawStore((s) => s.selection)
@@ -210,7 +237,7 @@ function EffectEditor({
         const r = ranges[key] ?? { min: 0, max: 1, step: 0.01 }
         return (
           <label key={key} className="flex items-center justify-between gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
-            <span className="text-[var(--muted)] w-16">{key}</span>
+            <span className="text-[var(--muted)] w-20 truncate" title={key}>{PARAM_LABELS[key] ?? key}</span>
             <input
               type="range"
               className="flex-1"

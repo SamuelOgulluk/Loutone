@@ -1,7 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="4" fill="#1a1612"/>
-  <rect x="6" y="10" width="3" height="12" rx="1" fill="#c4a574"/>
-  <rect x="12" y="6" width="3" height="20" rx="1" fill="#e8a04a"/>
-  <rect x="18" y="12" width="3" height="10" rx="1" fill="#c4a574"/>
-  <rect x="24" y="8" width="3" height="16" rx="1" fill="#8fbf9a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#2a2927"/>
+  <!-- Petites oreilles -->
+  <circle cx="16" cy="27" r="3.4" fill="#6e4528"/>
+  <circle cx="48" cy="27" r="3.4" fill="#6e4528"/>
+  <!-- Tête large et plate -->
+  <path d="M10.5 38c0-9 9.2-15.5 21.5-15.5S53.500 29 53.500 38c0 8.500-9.500 14.500-21.500 14.500S10.500 46.500 10.500 38z" fill="#8e5a33"/>
+  <!-- Joues / museau en deux coussinets -->
+  <ellipse cx="26.500" cy="44" rx="9" ry="6.800" fill="#ead8bc"/>
+  <ellipse cx="37.500" cy="44" rx="9" ry="6.800" fill="#ead8bc"/>
+  <!-- Nez large -->
+  <path d="M27.600 38.800c0-1.800 2-3 4.400-3s4.400 1.200 4.400 3c0 1.900-2 3.400-4.400 3.400s-4.400-1.500-4.400-3.400z" fill="#241710"/>
+  <path d="M32 42.200v2.300m0 0c-1.300 1.500-3.100 1.600-4.200.6m4.200-.6c1.300 1.500 3.100 1.600 4.200.6" stroke="#241710" stroke-width="1.200" stroke-linecap="round"/>
+  <!-- Points de moustaches -->
+  <g fill="#8e5a33" opacity="0.75">
+    <circle cx="24" cy="45.500" r="0.7"/><circle cx="26.500" cy="47" r="0.7"/><circle cx="22.500" cy="48" r="0.7"/>
+    <circle cx="40" cy="45.500" r="0.7"/><circle cx="37.500" cy="47" r="0.7"/><circle cx="41.500" cy="48" r="0.7"/>
+  </g>
+  <!-- Yeux petits et rapprochés -->
+  <circle cx="23.500" cy="34" r="1.900" fill="#1c120a"/>
+  <circle cx="40.500" cy="34" r="1.900" fill="#1c120a"/>
+  <circle cx="24.100" cy="33.300" r="0.600" fill="#fff"/>
+  <circle cx="41.100" cy="33.300" r="0.600" fill="#fff"/>
+  <!-- Moustaches -->
+  <path d="M19.500 44l-6.500-1.600M19.500 46.500l-6 1.800M44.500 44l6.500-1.600M44.500 46.500l6 1.800" stroke="#ead8bc" stroke-width="1" stroke-linecap="round" opacity="0.85"/>
+  <!-- Casque audio -->
+  <path d="M8.500 37C8.500 22 18.500 11.500 32 11.500S55.500 22 55.500 37" stroke="#e0883a" stroke-width="4" stroke-linecap="round"/>
+  <rect x="4.500" y="30" width="9" height="17" rx="4" fill="#e0883a"/>
+  <rect x="50.500" y="30" width="9" height="17" rx="4" fill="#e0883a"/>
+  <rect x="6.800" y="33" width="4" height="11" rx="2" fill="#a95e1c"/>
+  <rect x="53.200" y="33" width="4" height="11" rx="2" fill="#a95e1c"/>
 </svg>

@@ -4,16 +4,31 @@ import { snapBeat } from '@/ui/hooks/useTransport'
 import { parseChord, chordToNotes } from '@/midi/chords'
 import { noteName } from '@/midi/notes'
 import { uid } from '@/types/project'
+import { audioEngine } from '@/audio/engine'
+import { downloadBlob } from '@/util/download'
 
 const KEY_H = 18
-const LOW = 36
-const HIGH = 96
+// Étendue du piano complet : les basses et aigus importés restent visibles et éditables
+const LOW = 21
+const HIGH = 108
+
+/** Ligne de lecture isolée : seule elle se re-rend à chaque image pendant la lecture. */
+function Playhead({ clipStart, beats, width }: { clipStart: number; beats: number; width: number }) {
+  const positionBeat = useDawStore((s) => s.positionBeat)
+  const x = ((positionBeat - clipStart) / beats) * width
+  if (x < 0 || x > width) return null
+  return (
+    <div
+      className="absolute top-0 bottom-0 w-px pointer-events-none"
+      style={{ left: x, background: 'var(--roll-select)' }}
+    />
+  )
+}
 
 export function PianoRoll() {
   const project = useDawStore((s) => s.project)
   const selection = useDawStore((s) => s.selection)
   const zoom = useDawStore((s) => s.zoom)
-  const positionBeat = useDawStore((s) => s.positionBeat)
   const quantizeDivision = useDawStore((s) => s.quantizeDivision)
   const quantizeStrength = useDawStore((s) => s.quantizeStrength)
   const swingAmount = useDawStore((s) => s.swingAmount)
@@ -27,13 +42,6 @@ export function PianoRoll() {
   const applySwingSelected = useDawStore((s) => s.applySwingSelected)
   const updateMidiClip = useDawStore((s) => s.updateMidiClip)
   const [chordInput, setChordInput] = useState('Cmaj7')
-  const [themeTick, setThemeTick] = useState(0)
-
-  useEffect(() => {
-    const onTheme = () => setThemeTick((n) => n + 1)
-    window.addEventListener('loutone-theme', onTheme)
-    return () => window.removeEventListener('loutone-theme', onTheme)
-  }, [])
   const [drawVel, setDrawVel] = useState(100)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -103,15 +111,18 @@ export function PianoRoll() {
       ctx.strokeRect(x, y, w, KEY_H - 2)
     }
 
-    const playX = ((positionBeat - (clip.start ?? 0)) / beats) * width
-    if (playX >= 0 && playX <= width) {
-      ctx.strokeStyle = rollSelect
-      ctx.beginPath()
-      ctx.moveTo(playX, 0)
-      ctx.lineTo(playX, height)
-      ctx.stroke()
-    }
-  }, [clip, width, height, selection.noteIds, positionBeat, quantizeDivision, project.timeSignature.numerator, track?.color, beats, themeTick])
+  }, [clip, width, height, selection.noteIds, quantizeDivision, project.timeSignature.numerator, track?.color, beats])
+
+  // Au premier affichage d'un clip, centre la vue sur ses notes (ou sur le do central)
+  const clipId = clip?.id
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !clip) return
+    const pitches = clip.notes.map((n) => n.pitch)
+    const mid = pitches.length ? (Math.min(...pitches) + Math.max(...pitches)) / 2 : 60
+    el.scrollTop = Math.max(0, (HIGH - mid) * KEY_H - el.clientHeight / 2)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clipId])
 
   if (!track || track.type !== 'midi') {
     return (
@@ -137,13 +148,27 @@ export function PianoRoll() {
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
     const beat = beatFromX(x)
+    const rawBeat = (x / width) * beats
     const pitch = pitchFromY(y)
     const hit = [...clip.notes].reverse().find(
-      (n) => n.pitch === pitch && beat >= n.start && beat <= n.start + n.duration,
+      (n) => n.pitch === pitch && rawBeat >= n.start && rawBeat <= n.start + n.duration,
     )
+    if (hit && e.button === 2) {
+      removeNotes(track.id, clip.id, [hit.id])
+      return
+    }
+    if (e.button !== 0) return
     if (hit) {
-      const nearEnd = beat > hit.start + hit.duration * 0.75
-      setSelection({ trackId: track.id, clipId: clip.id, noteIds: [hit.id] })
+      const nearEnd = rawBeat > hit.start + hit.duration * 0.75
+      const noteIds = e.shiftKey
+        ? selection.noteIds.includes(hit.id)
+          ? selection.noteIds.filter((id) => id !== hit.id)
+          : [...selection.noteIds, hit.id]
+        : selection.noteIds.includes(hit.id)
+          ? selection.noteIds
+          : [hit.id]
+      setSelection({ trackId: track.id, clipId: clip.id, noteIds })
+      void audioEngine.auditionNote(track.id, hit.pitch, hit.velocity)
       dragRef.current = {
         id: hit.id,
         mode: nearEnd ? 'resize' : 'move',
@@ -154,17 +179,16 @@ export function PianoRoll() {
       e.currentTarget.setPointerCapture(e.pointerId)
       return
     }
-    if (e.button === 0) {
-      const note = {
-        id: uid('note'),
-        pitch,
-        start: beat,
-        duration: 4 / quantizeDivision,
-        velocity: drawVel,
-      }
-      addNote(track.id, clip.id, note)
-      setSelection({ trackId: track.id, clipId: clip.id, noteIds: [note.id] })
+    const note = {
+      id: uid('note'),
+      pitch,
+      start: beat,
+      duration: 4 / quantizeDivision,
+      velocity: drawVel,
     }
+    addNote(track.id, clip.id, note)
+    setSelection({ trackId: track.id, clipId: clip.id, noteIds: [note.id] })
+    void audioEngine.auditionNote(track.id, pitch, drawVel)
   }
 
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -190,7 +214,7 @@ export function PianoRoll() {
   const insertChord = () => {
     const parsed = parseChord(chordInput)
     if (!parsed) return
-    const start = snapBeat(Math.max(0, positionBeat - clip.start))
+    const start = snapBeat(Math.max(0, Math.min(clip.duration - 0.25, useDawStore.getState().positionBeat - clip.start)))
     const notes = chordToNotes(parsed, start, 1, drawVel)
     updateMidiClip(track.id, clip.id, { notes: [...clip.notes, ...notes] })
     setSelection({ trackId: track.id, clipId: clip.id, noteIds: notes.map((n) => n.id) })
@@ -270,13 +294,7 @@ export function PianoRoll() {
             className="btn btn-compact text-xs"
             onClick={async () => {
               const { notesToMidiBlob } = await import('@/midi/importExport')
-              const blob = notesToMidiBlob(clip.notes, project.bpm)
-              const url = URL.createObjectURL(blob)
-              const a = document.createElement('a')
-              a.href = url
-              a.download = `${clip.name}.mid`
-              a.click()
-              URL.revokeObjectURL(url)
+              downloadBlob(notesToMidiBlob(clip.notes, project.bpm), `${clip.name}.mid`)
             }}
           >
             Export
@@ -290,9 +308,23 @@ export function PianoRoll() {
               input.onchange = async () => {
                 const file = input.files?.[0]
                 if (!file) return
-                const { parseMidiFile } = await import('@/midi/importExport')
-                const notes = parseMidiFile(await file.arrayBuffer())
-                updateMidiClip(track.id, clip.id, { notes: [...clip.notes, ...notes] })
+                try {
+                  const { parseMidiFile } = await import('@/midi/importExport')
+                  const notes = parseMidiFile(await file.arrayBuffer())
+                  if (!notes.length) {
+                    window.alert('Aucune note trouvée dans ce fichier MIDI.')
+                    return
+                  }
+                  const end = Math.max(...notes.map((n) => n.start + n.duration))
+                  updateMidiClip(track.id, clip.id, {
+                    notes: [...clip.notes, ...notes],
+                    // Agrandit le clip pour que toutes les notes importées soient audibles
+                    duration: Math.max(clip.duration, Math.ceil(end)),
+                  })
+                } catch (err) {
+                  console.error(err)
+                  window.alert('Fichier MIDI illisible.')
+                }
               }
               input.click()
             }}
@@ -320,9 +352,11 @@ export function PianoRoll() {
             )
           })}
         </div>
+        <div className="relative shrink-0" style={{ width, height }}>
         <canvas
           ref={canvasRef}
-          className="cursor-crosshair"
+          className="cursor-crosshair block"
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={() => {
@@ -334,6 +368,8 @@ export function PianoRoll() {
             useDawStore.getState().endHistoryGesture()
           }}
         />
+        <Playhead clipStart={clip.start} beats={beats} width={width} />
+        </div>
       </div>
     </section>
   )

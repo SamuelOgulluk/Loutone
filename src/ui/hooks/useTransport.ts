@@ -7,6 +7,7 @@ export function useTransportClock() {
   const setPositionBeat = useDawStore((s) => s.setPositionBeat)
   const setMeters = useDawStore((s) => s.setMeters)
   const last = useRef(performance.now())
+  const hadSignal = useRef(false)
 
   useEffect(() => {
     audioEngine.setPositionCallback((beat) => setPositionBeat(beat))
@@ -16,7 +17,11 @@ export function useTransportClock() {
       const dt = (t - last.current) / 1000
       last.current = t
       audioEngine.tickFallback(dt)
-      setMeters(audioEngine.readMeters())
+      // Évite de re-rendre toute l'UI 60 fois/s quand rien ne bouge
+      const meters = audioEngine.readMeters()
+      const active = Object.values(meters).some((v) => v > 0.004)
+      if (active || hadSignal.current) setMeters(meters)
+      hadSignal.current = active
       raf = requestAnimationFrame(loop)
     }
     raf = requestAnimationFrame(loop)
@@ -41,7 +46,7 @@ export function useKeyboardShortcuts() {
 
       if (e.code === 'Space') {
         e.preventDefault()
-        await togglePlay()
+        if (!e.repeat) await togglePlay()
         return
       }
       if (mod && (e.key === 'z' || e.key === 'Z')) {
@@ -58,14 +63,14 @@ export function useKeyboardShortcuts() {
       if (e.key === 's' || e.key === 'S') {
         if (mod) {
           e.preventDefault()
-          const { saveProjectToFile } = await import('@/project/io')
-          await saveProjectToFile(state.project)
+          const { saveCurrentProject } = await import('@/project/actions')
+          await saveCurrentProject()
           return
         }
         state.setSnap(!state.snap)
         return
       }
-      if (e.key === 'q' || e.key === 'Q') {
+      if (!mod && (e.key === 'q' || e.key === 'Q')) {
         state.quantizeSelected()
         return
       }
@@ -107,16 +112,16 @@ export function useKeyboardShortcuts() {
         state.setPositionBeat(0)
         return
       }
-      if (mod && e.key === 'o') {
+      if (mod && (e.key === 'o' || e.key === 'O')) {
         e.preventDefault()
-        const { loadProjectFromFile } = await import('@/project/io')
-        const p = await loadProjectFromFile()
-        if (p) state.setProject(p)
+        const { openProjectFromDisk } = await import('@/project/actions')
+        await openProjectFromDisk()
         return
       }
-      if (mod && e.key === 'n') {
+      if (mod && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault()
-        state.newProject()
+        const { newProjectWithConfirm } = await import('@/project/actions')
+        newProjectWithConfirm()
         return
       }
     }
@@ -126,15 +131,16 @@ export function useKeyboardShortcuts() {
 }
 
 export async function togglePlay() {
-  const state = useDawStore.getState()
   await audioEngine.resume()
+  // Relire l'état après l'await : un autre appel a pu changer `playing` entre-temps
+  const state = useDawStore.getState()
   if (state.playing) {
     audioEngine.pause()
     state.setPlaying(false)
   } else {
     audioEngine.syncProject(state.project)
-    await audioEngine.play(state.positionBeat)
     state.setPlaying(true)
+    await audioEngine.play(state.positionBeat)
   }
 }
 
