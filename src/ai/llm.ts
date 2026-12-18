@@ -1,5 +1,6 @@
 import { describeProject } from './describe'
 import { languageSpec } from './spec'
+import { useDawStore } from '@/store/useDawStore'
 import { runScript, type LogEntry, type RunResult } from './interpreter'
 
 const KEY_STORAGE = 'loutone-anthropic-key'
@@ -19,6 +20,8 @@ Tu es le compositeur intégré à Loutone. L'utilisateur est souvent débutant e
 Format de réponse OBLIGATOIRE : une phrase d'intention très courte en français (facultative), puis UN SEUL bloc de code \`\`\` contenant le script Loutone.
 Le script est exécuté tel quel, en direct devant l'utilisateur. Ne ré-écris pas ce qui existe déjà : modifie ou ajoute seulement ce qui est demandé.
 Utilise "say" dans le script pour expliquer brièvement tes choix musicaux à l'utilisateur au fil de la construction.
+Tu travailles AVEC l'humain : respecte ses pistes (surtout celles marquées 🔒), reste dans la zone qu'il regarde quand il dit « ça » ou « ici », et propose plutôt que d'écraser.
+Si la demande est vraiment ambiguë, pose UNE question courte (sans bloc de code) au lieu de deviner. Sinon, agis.
 `
 
 function extractScript(text: string) {
@@ -64,6 +67,35 @@ async function callClaude(messages: { role: string; content: string }[], signal?
 
 export type AskResult = { reply: string; script: string; run: RunResult | null }
 
+/** Pose une question à l'IA pour une mesure précise : rend le script de correction (ou rien si tout va bien). */
+async function refine(
+  messages: { role: string; content: string }[],
+  firstReply: string,
+  opts: { signal?: AbortSignal; onLog: (e: LogEntry) => void; onStatus: (s: string) => void },
+) {
+  opts.onStatus('J’écoute ce que j’ai fait…')
+  const { analyzeProject, formatReport } = await import('@/audio/analyze')
+  const { reference } = await import('@/audio/referenceStore')
+  const { STYLE_BALANCE } = await import('@/audio/analyze')
+  const rep = await analyzeProject(useDawStore.getState().project, {
+    bars: 8,
+    refBalance: reference.balance ?? STYLE_BALANCE[reference.style ?? ''],
+  })
+  if (rep.master.silent) return
+  opts.onStatus('J’affine d’après l’écoute…')
+  const convo = [
+    ...messages,
+    { role: 'assistant', content: firstReply },
+    {
+      role: 'user',
+      content: `Voici la mesure de ce que tu viens de composer (tes oreilles) :\n${formatReport(rep)}\n\nCorrige UNIQUEMENT ce qui compte vraiment (3 retouches maximum, via mix/master/feel/auto…), sans toucher aux pistes protégées. Si le mix est déjà bon, réponds seulement « Rien à corriger. » sans bloc de code.`,
+    },
+  ]
+  const text = await callClaude(convo, opts.signal)
+  const script = extractScript(text)
+  if (script) await runScript(script, { animate: true, signal: opts.signal, onLog: opts.onLog })
+}
+
 /**
  * Envoie la demande à Claude, exécute le script renvoyé en direct, et se corrige une fois
  * si le script contient une erreur.
@@ -71,7 +103,7 @@ export type AskResult = { reply: string; script: string; run: RunResult | null }
 export async function askComposer(
   history: ChatMsg[],
   prompt: string,
-  opts: { signal?: AbortSignal; onLog: (e: LogEntry) => void; onStatus: (s: string) => void },
+  opts: { signal?: AbortSignal; onLog: (e: LogEntry) => void; onStatus: (s: string) => void; refine?: boolean },
 ): Promise<AskResult> {
   const messages = [...history.map((m) => ({ role: m.role, content: m.text })), { role: 'user', content: prompt }]
   opts.onStatus('Je réfléchis…')
@@ -93,5 +125,13 @@ export async function askComposer(
     script = extractScript(text) || script
     run = await runScript(script, { animate: true, signal: opts.signal, onLog: opts.onLog })
   }
-  return { reply: text.replace(/```[\s\S]*?```/g, '').trim(), script, run }
+  const reply = text.replace(/```[\s\S]*?```/g, '').trim()
+  if (opts.refine && run.ok && !opts.signal?.aborted) {
+    try {
+      await refine(messages, text, opts)
+    } catch {
+      /* l'affinage est un bonus : on garde la composition telle quelle */
+    }
+  }
+  return { reply, script, run }
 }

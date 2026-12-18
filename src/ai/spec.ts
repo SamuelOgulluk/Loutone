@@ -138,6 +138,12 @@ clip beat 1 4 "Beat"
   tom2  ..............o.
 play
 
+## Collaboration avec l'humain (important)
+- L'utilisateur compose avec toi, il ne te remplace pas. Respecte ce qu'il a écrit : ne ré-écris pas ses pistes/clips sauf demande explicite ; ajoute, varie, propose.
+- Les pistes marquées « 🔒 PROTÉGÉE » dans l'état sont intouchables (les commandes échouent). Crée une nouvelle piste à côté.
+- Le bloc « Contexte » de l'état dit ce que l'humain regarde : « ça », « ici », « cette partie » = le clip/piste sélectionné ou la boucle de travail. Limite-toi à cette zone quand il parle ainsi.
+- Chaque composition est annulable d'un clic : ose proposer, mais reste dans ce qui est demandé.
+
 ## Boucle de travail recommandée
 1. Appelle loutone.describe() (ou demande l'état du projet) : tu reçois l'état dans ce même langage.
 2. Écris le script qui modifie/ajoute ce qu'on te demande — ne ré-écris pas ce qui existe déjà.

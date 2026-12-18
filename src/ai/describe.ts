@@ -53,6 +53,27 @@ function describeDrumClip(clip: MidiClip, bpb: number): string[] | null {
   return out
 }
 
+/** Ce que l'humain est en train de regarder : curseur, boucle, sélection. L'IA s'en sert pour « ça », « ici », « cette partie ». */
+function humanContext(project: ReturnType<typeof useDawStore.getState>['project'], bpb: number): string[] {
+  const { selection, positionBeat } = useDawStore.getState()
+  const out: string[] = ['', '# Contexte : ce que l\'utilisateur regarde (« ça », « ici », « cette partie » = ceci)']
+  out.push(`# curseur : mesure ${r(positionBeat / bpb + 1)}`)
+  if (project.loopEnabled) out.push(`# boucle de travail : mesures ${r(project.loopStart / bpb + 1)}–${r(project.loopEnd / bpb)}`)
+  const track = project.tracks.find((t) => t.id === selection.trackId)
+  if (track) out.push(`# piste sélectionnée : « ${track.name} »`)
+  const ids = selection.selectedClipIds.length ? selection.selectedClipIds : selection.clipId ? [selection.clipId] : []
+  for (const id of ids.slice(0, 6)) {
+    for (const t of project.tracks) {
+      const c = t.midiClips.find((x) => x.id === id)
+      if (c) {
+        const nn = selection.noteIds.length && c.id === selection.clipId ? `, ${selection.noteIds.length} note(s) sélectionnée(s)` : ''
+        out.push(`# clip sélectionné : « ${c.name} » sur « ${t.name} », mesures ${r(c.start / bpb + 1)}–${r((c.start + c.duration) / bpb)} (${c.notes.length} notes${nn})`)
+      }
+    }
+  }
+  return out
+}
+
 /** L'état du projet, écrit dans le langage lui-même : l'IA peut le relire puis le modifier. */
 export function describeProject(): string {
   const { project } = useDawStore.getState()
@@ -72,6 +93,7 @@ export function describeProject(): string {
     used.add(id)
     const inst = t.instrumentId ?? 'piano'
     lines.push('', `track ${id} ${inst} "${t.name}"`)
+    if (t.aiLocked) lines.push(`# 🔒 PROTÉGÉE par l'utilisateur : ne la modifie pas (ni clip, ni mix, ni fx, ni delete)`)
     const mix: string[] = []
     if (t.volume !== 1) mix.push(`vol=${r(t.volume)}`)
     if (t.pan) mix.push(`pan=${r(t.pan)}`)
@@ -117,6 +139,7 @@ export function describeProject(): string {
       if (c.notes.length > max) lines.push(`  # … ${c.notes.length - max} notes de plus`)
     }
   }
+  lines.push(...humanContext(project, bpb))
   const mx = mixOf(project)
   const m = mx.master
   lines.push('', '# Mixage commun', `master low=${m.low} mid=${m.mid} high=${m.high} comp=${m.comp ? 'on' : 'off'} threshold=${m.compThreshold} ratio=${m.compRatio} drive=${m.drive} width=${m.width} ceiling=${m.ceiling} volume=${m.volume}`)

@@ -141,6 +141,13 @@ function buildNotes(items: ClipItem[], beats: number, bpb: number): MidiNote[] {
   return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
 }
 
+/** Piste protégée par l'humain : l'IA n'y touche pas. */
+function locked(ref: string): string | null {
+  const id = findTrackId(ref)
+  const t = id ? daw().project.tracks.find((x) => x.id === id) : null
+  return t?.aiLocked ? `la piste « ${t.name} » est protégée par l'utilisateur (verrou) : ne la modifie pas, crée une autre piste à la place` : null
+}
+
 type Ctx = { animate: boolean; signal?: AbortSignal; pendingSections: SongSection[] | null }
 
 async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
@@ -160,6 +167,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       s.setName(cmd.name)
       return `Titre « ${cmd.name} »`
     case 'track': {
+      const lk = locked(cmd.id)
+      if (lk) return fail(lk)
       const inst = getInstrument(cmd.inst)
       if (!inst) return fail(`instrument inconnu « ${cmd.inst} » (${listInstruments().map((i) => i.id).join(', ')})`)
       let id = findTrackId(cmd.id)
@@ -177,6 +186,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       return `Piste « ${cmd.name ?? inst.name} » (${inst.name})`
     }
     case 'clip': {
+      const lk = locked(cmd.track)
+      if (lk) return fail(lk)
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} » : crée-la d'abord avec « track »`)
       const track = daw().project.tracks.find((t) => t.id === trackId)!
@@ -222,6 +233,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
         const res = await autoMix(Number.isFinite(target) ? target : -14)
         return `Auto-mix terminé\n${res.lines.join('\n')}`
       }
+      const lk = locked(cmd.track)
+      if (lk) return fail(lk)
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} »`)
       const patch: Record<string, number | boolean> = {}
@@ -247,6 +260,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       return `Mixage « ${cmd.track} »`
     }
     case 'fx': {
+      const lk = locked(cmd.track)
+      if (lk) return fail(lk)
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} »`)
       if (!EFFECT_CATALOG.some((e) => e.type === cmd.type)) {
@@ -360,6 +375,10 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       s.setMainView(cmd.view)
       return `Vue ${cmd.view}`
     case 'tool': {
+      if (['role', 'duck', 'feel', 'auto'].includes(cmd.name) && cmd.args[0]) {
+        const lk = locked(cmd.args[0])
+        if (lk) return fail(lk)
+      }
       const { runTool } = await import('./toolCmds')
       try {
         return await runTool(cmd.name, cmd.args, cmd.opts, ctx.animate)
@@ -379,6 +398,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       if (ctx.animate) await sleep(Math.min(1800, 300 + cmd.text.length * 25))
       return cmd.text
     case 'wipe': {
+      const lk = locked(cmd.track)
+      if (lk) return fail(lk)
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} »`)
       const track = daw().project.tracks.find((t) => t.id === trackId)!
@@ -386,6 +407,8 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       return `Clips de « ${cmd.track} » supprimés`
     }
     case 'delete': {
+      const lk = locked(cmd.track)
+      if (lk) return fail(lk)
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} »`)
       daw().removeTrack(trackId)
@@ -393,9 +416,10 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       return `Piste « ${cmd.track} » supprimée`
     }
     case 'clear':
-      for (const t of [...daw().project.tracks]) daw().removeTrack(t.id)
+      const kept = daw().project.tracks.filter((t) => t.aiLocked).length
+      for (const t of [...daw().project.tracks]) if (!t.aiLocked) daw().removeTrack(t.id)
       aliases.clear()
-      return 'Projet vidé'
+      return kept ? `Projet vidé (${kept} piste(s) protégée(s) conservée(s))` : 'Projet vidé'
   }
 }
 

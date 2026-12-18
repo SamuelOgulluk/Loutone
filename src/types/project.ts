@@ -146,6 +146,8 @@ export type Track = {
   mute: boolean
   solo: boolean
   arm: boolean
+  /** L'humain a protégé cette piste : l'IA (scripts Loutone) ne peut ni la modifier ni la supprimer. */
+  aiLocked?: boolean
   instrumentId: string | null
   effects: TrackEffect[]
   automation: AutomationLane[]

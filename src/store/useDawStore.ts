@@ -102,6 +102,8 @@ type DawState = {
   pushHistory: (coalesceKey?: string) => void
   endHistoryGesture: () => void
   undo: () => void
+  /** Remet le projet dans un état antérieur (annulable) — utilisé pour « annuler cette composition de l'IA ». */
+  restoreProject: (project: Project) => void
   redo: () => void
   addMidiTrack: (instrumentId: string, name?: string) => void
   addAudioTrack: (name?: string) => void
@@ -497,6 +499,11 @@ export const useDawStore = create<DawState>((set, get) => ({
       historyCoalesceKey: null,
       historyCoalesceAt: 0,
     })
+  },
+  restoreProject: (project) => {
+    recordHistory(get, set)
+    const restored = cloneProject(project)
+    set((s) => ({ project: withSync(restored), selection: sanitizeSelection(s.selection, restored) }))
   },
   redo: () => {
     const s = get()

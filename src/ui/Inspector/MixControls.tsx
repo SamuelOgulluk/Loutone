@@ -133,6 +133,10 @@ export function TrackMixSection({ track }: { track: Track }) {
 
   return (
     <div className="space-y-2">
+      <label className="flex items-center justify-between gap-2" title="L'IA ne pourra ni modifier ni supprimer cette piste">
+        <span>🔒 Protéger de l'IA</span>
+        <input type="checkbox" checked={!!track.aiLocked} onChange={(e) => updateTrack(track.id, { aiLocked: e.target.checked })} />
+      </label>
       <H>Mixage de la piste</H>
       <label className="flex items-center justify-between gap-2">
         Rôle
