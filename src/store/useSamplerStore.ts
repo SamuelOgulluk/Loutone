@@ -56,6 +56,7 @@ type State = {
   moveMarker: (id: string, t: number) => void
   removeMarker: (id: string) => void
   clearMarkers: () => void
+  setMarkerTimes: (times: number[]) => void
   autoSlice: (sensitivity: number) => void
   gridSlice: (stepSec: number, offset: number) => void
   equalSlices: (n: number) => void
@@ -177,6 +178,12 @@ export const useSamplerStore = create<State>((set, get) => {
     },
     removeMarker: (id) => set({ markers: get().markers.filter((m) => m.id !== id) }),
     clearMarkers: () => set({ markers: [], pads: {}, activeSlice: null }),
+    setMarkerTimes: (times) => {
+      const { buffer } = get()
+      if (!buffer) return
+      const ts = [...new Set(times.map((t) => Math.round(t * 1000) / 1000))].filter((t) => t > 0.01 && t < buffer.duration - 0.01).sort((a, b) => a - b)
+      set({ markers: ts.map((t) => ({ id: uid('mk'), t })) })
+    },
 
     autoSlice: (sensitivity) => {
       const { buffer } = get()

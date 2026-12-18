@@ -30,7 +30,7 @@ loop 1 8                      # boucle de la mesure 1 à 8 incluse ; "loop off"
 play  |  play 3  |  stop      # lecture (depuis la mesure 3) / arrêt
 say "Je commence par la batterie"   # message affiché à l'utilisateur
 clear                         # supprime toutes les pistes
-show arrange | show modes     # change d'onglet
+show arrange | show modes | show sampler     # change d'onglet
 
 ## Pistes
 track <id> <instrument> ["Nom affiché"]
@@ -79,6 +79,33 @@ apply accomp | apply melody   # n'envoie qu'une partie
   Progressions-types (degrés) : ${MODE_EVOLUTIONS.slice(0, 6)
     .map((e) => `${e.id} = ${e.degrees.join(' ')}`)
     .join(' ; ')}…
+
+## Sampler (découper, transformer, jouer un son) — tout se pilote avec « sample »
+Le Sampler travaille sur UN son à la fois (le « son courant »). Les opérations s'appliquent à la sélection si elle existe, sinon à tout le son. Chaque opération est annulable (sample undo).
+sample load demo                      # boucle de batterie d'exemple
+sample load <texte>                   # prend un clip audio de l'arrangement dont le nom de piste ou de clip contient <texte>
+sample slice attacks [0.5]            # repère les attaques (sensibilité 0–1)
+sample slice grid <1|2|4> [bpm=92]    # coupe sur le tempo : 1 = temps, 2 = ½ temps, 4 = ¼ de temps
+sample slice equal 8                  # parts égales
+sample slice at 0.5 1.2 2.0           # repères à la main (secondes)  |  sample slice clear
+sample select <début> <fin>           # sélection en secondes  |  sample select slice <n>  |  sample select all
+sample cut | keep | silence | reverse | normalize | fade in | fade out
+sample pitch <demi-tons>              # change la hauteur, garde la durée (−24 à 24)
+sample stretch <vitesse %>            # 50 = deux fois plus lent, 200 = deux fois plus vite, même hauteur
+sample fit [bpm=<tempo du son>]       # cale le son sur le tempo du projet (tempo du son détecté par défaut)
+sample vinyl <demi-tons>              # hauteur ET vitesse changent ensemble (effet disque)
+sample fx <effet> [param=valeur …]    # effets : ${'filter, lofi, drive, echo, reverb, gate, tapestop, bounce'}
+    filter mode=lowpass|highpass|bandpass freq=1200 freqEnd=1200 q=1.5   (freqEnd ≠ freq = balayage)
+    lofi bits=7 rate=0.45 | drive amount=0.5 | echo time=0.3 feedback=0.45 mix=0.5 | reverb size=0.5 mix=0.35
+    gate rate=8 depth=1 shape=square|smooth | tapestop length=1 | bounce speed=0.6
+sample pad <n> pitch=<demi-tons> gain=<0–1.5> reverse=on|off loop=on|off    # réglages de la tranche n (chaque tranche = un pad)
+sample seq <n> x...x...x...x...       # séquenceur : tranche n sur 16 pas (x = joue, . = silence ; 32 caractères = 32 pas)
+sample seq order | seq clear | seq swing 0.2 | seq length 16|32
+sample play | play seq | play pad <n> | stop
+sample send sound | slices | seq [bars=2]   # envoie le résultat sur la piste audio « Sampler » de l'arrangement (seq = séquence rendue en audio)
+sample undo | redo
+Recette type : sample load demo → sample slice attacks → sample seq 1 x...x...x...x... → sample seq 4 ....x.......x... → sample fx lofi → sample send seq bars=4
+Le tempo de la séquence est celui du projet (tempo …).
 
 ## Exemple — « un rythme de batterie triste »
 tempo 68

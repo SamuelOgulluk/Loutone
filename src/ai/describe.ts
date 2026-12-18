@@ -1,3 +1,4 @@
+import { slicesOf, useSamplerStore } from '@/store/useSamplerStore'
 import { useDawStore } from '@/store/useDawStore'
 import { useModesStore } from '@/store/useModesStore'
 import { getInstrument } from '@/instruments'
@@ -101,6 +102,19 @@ export function describeProject(): string {
   for (const s of modes.sections) {
     const toks = s.tokens.map((t, i) => (s.beats ? `${t}:${r(s.beats[i] ?? bpb)}` : t))
     lines.push(`section ${s.kind} ${s.bars} ${toks.join(' ')}${s.style ? ` style=${s.style}` : ''}`)
+  }
+  const sm = useSamplerStore.getState()
+  if (sm.buffer) {
+    const sl = slicesOf(sm.markers, sm.buffer.duration)
+    lines.push('', '# Sampler (son courant, modifiable avec « sample … »)')
+    lines.push(`# « ${sm.name} » : ${sm.buffer.duration.toFixed(2)} s${sm.detectedBpm ? `, ≈ ${sm.detectedBpm} BPM` : ''}, ${sl.length} tranche${sl.length > 1 ? 's' : ''}${sm.sel ? `, sélection ${Math.min(sm.sel.a, sm.sel.b).toFixed(2)}–${Math.max(sm.sel.a, sm.sel.b).toFixed(2)} s` : ''}`)
+    if (sl.length > 1) {
+      lines.push(`sample slice at ${sl.slice(1).map((x) => x.start.toFixed(3)).join(' ')}`)
+      sl.slice(0, 32).forEach((_, i) => {
+        const row = sm.steps[i]?.slice(0, sm.seqLength).map((on) => (on ? 'x' : '.')).join('')
+        if (row && row.includes('x')) lines.push(`sample seq ${i + 1} ${row}`)
+      })
+    }
   }
   void getInstrument
   return lines.join('\n')

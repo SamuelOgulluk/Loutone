@@ -334,6 +334,14 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
     case 'show':
       s.setMainView(cmd.view)
       return `Vue ${cmd.view}`
+    case 'sample': {
+      const { runSample } = await import('./sampleCmd')
+      try {
+        return await runSample(cmd.verb, cmd.args, cmd.opts)
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e))
+      }
+    }
     case 'say':
       if (ctx.animate) await sleep(Math.min(1800, 300 + cmd.text.length * 25))
       return cmd.text

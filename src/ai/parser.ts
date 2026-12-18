@@ -43,7 +43,8 @@ export type Cmd = { line: number } & (
   | { t: 'apply'; part?: 'accomp' | 'melody' }
   | { t: 'play'; bar?: number }
   | { t: 'stop' }
-  | { t: 'show'; view: 'arrange' | 'modes' }
+  | { t: 'sample'; verb: string; args: string[]; opts: Record<string, string> }
+  | { t: 'show'; view: 'arrange' | 'modes' | 'sampler' }
   | { t: 'say'; text: string }
   | { t: 'wipe'; track: string }
   | { t: 'delete'; track: string }
@@ -277,8 +278,16 @@ export function parseScript(source: string): { cmds: Cmd[]; errors: ParseError[]
         return
       case 'show': {
         const v = (args[0] ?? '').toLowerCase()
-        if (v !== 'arrange' && v !== 'modes') return err(line, 'show : show arrange ou show modes')
+        if (v !== 'arrange' && v !== 'modes' && v !== 'sampler') return err(line, 'show : show arrange, show modes ou show sampler')
         cmds.push({ line, t: 'show', view: v })
+        return
+      }
+      case 'sample':
+      case 'sampler': {
+        const verb = (args[0] ?? '').toLowerCase()
+        if (!verb) return err(line, 'sample : sample <action> … (ex. sample load demo, sample slice attacks, sample fx reverb)')
+        const { rest, opts } = splitOpts(args.slice(1))
+        cmds.push({ line, t: 'sample', verb, args: rest.map(unq), opts })
         return
       }
       case 'say':
