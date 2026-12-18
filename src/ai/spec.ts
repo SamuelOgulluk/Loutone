@@ -37,7 +37,7 @@ track <id> <instrument> ["Nom affiché"]
   ex. track beat drums "Batterie triste"
   <id> est TON alias, réutilisé ensuite. Redéclarer un id existant change son instrument.
   Instruments : ${inst}
-mix <id> vol=0.8 pan=-0.3 mute|unmute|solo|unsolo    # vol 0–1.5, pan -1 (gauche) à 1 (droite)
+mix <id> vol=0.8 pan=-0.3 reverb=0.2 echo=0.1 mute|unmute|solo|unsolo    # vol 0–1.5, pan -1 (gauche) à 1 (droite), reverb/echo = envois 0–1 vers les départs partagés
 fx <id> <effet> [param=valeur …]   # ex. fx accords reverb mix=0.35
   Effets : ${EFFECT_CATALOG.map((e) => e.type).join(', ')}
 wipe <id>                     # supprime tous les clips de la piste
@@ -55,7 +55,7 @@ Contenu possible (plusieurs lignes, elles se superposent) :
       rhythm=charleston = comment chaque accord est frappé à l'intérieur de sa durée (la suite d'accords est toujours jouée en entier, dans l'ordre).
   kick  x...x...x...x...      # batterie : une ligne par instrument, 16 pas par mesure, répétée pour remplir le clip
   snare ....x.......x...      #   x = coup, X = coup fort, o = coup léger (ghost), . = silence ; "|" séparateur de mesures facultatif
-  hat   x.x.x.x.x.x.x.x.      #   instruments : kick, snare, hat, tom1, tom2, tom3
+  hat   x.x.x.x.x.x.x.x.      #   instruments : kick, snare, clap, rim, hat, ohat (charleston ouverte), tom1, tom2, tom3
   seq C4 . . . E4 - - - G4 . . . . . . .     # mélodie/basse pas à pas (16 pas = 1 mesure, répétée)
       note = démarre une note ; "-" la prolonge ; "." silence. grid=8 pour des pas de croche (8 pas = 1 mesure).
   note C4 0 1 vel=90          # note libre : hauteur, temps de départ dans le clip (0 = début), durée en temps
@@ -107,6 +107,25 @@ sample undo | redo
 Recette type : sample load demo → sample slice attacks → sample seq 1 x...x...x...x... → sample seq 4 ....x.......x... → sample fx lofi → sample send seq bars=4
 Le tempo de la séquence est celui du projet (tempo …).
 
+## Mixage, jeu humain, structure — pour que ça sonne bien
+master clean|warm|loud|lofi|wide|soft|off     # chaîne master (EQ, compresseur « colle », chaleur, largeur, limiteur)
+master low=1.5 mid=0 high=-2 comp=on threshold=-16 ratio=2.5 drive=0.3 width=1.1 ceiling=-1 volume=0.85
+sends size=0.6 echo=0.75 feedback=0.35        # départs partagés : taille de la salle, temps d'écho (en temps), retours
+role <id> drums|bass|chords|pad|lead|melody|vocal|fx|texture   # règle volume/pan/envois/EQ/compression/jeu humain type du rôle
+role auto                                     # applique le rôle déduit à toutes les pistes
+duck <id> <source> amount=0.5 release=0.2     # sidechain : <id> se creuse à chaque coup de <source> (kick pour une batterie) ; duck <id> off
+feel <id> tight|human|loose|swing|lazy|shuffle|off   # jeu humain (les notes écrites ne changent pas)
+feel <id> swing=0.3 grid=8|16 timing=8 velocity=6 push=4 accent=0.2   # swing, irrégularité (ms), avance/retard (ms), accents
+mix auto [target=-14]                         # équilibre les pistes selon leur rôle puis vise un volume (LUFS) — plusieurs rendus, quelques secondes
+auto <id|master> volume|pan|cutoff|<effet>.<param> 1:0.2 5:1 9:0.6   # automation mesure:valeur (valeurs 0–1 ; pan −1…1) ; ajoute step=on pour des paliers ; auto <id> <param> clear
+transition riser|swell|impact|sweep|drop|breakdown|fill|build at=<mesure> [bars=2] [beats=] [style=toms|snare] [dir=up|down]
+  riser/swell/impact créent des pistes « FX · … » ; drop = silence puis impact ; breakdown = retire des pistes et ferme le filtre ; fill = roulement de batterie ; build = montée + filtre + roulement
+recipe list | recipe <lofi|hiphop|trap|house|pop|ballad|rock|synthwave|ambient> [bpm= key= form=short|standard|long seed= keep=on polish=off target=]
+  Construit un morceau complet (batterie, basse, accords, nappe, mélodie, textures, sidechain, transitions, mix). Relance avec une autre seed pour une autre variation ; keep=on conserve les pistes existantes.
+reference sampler | reference clip <nom> | reference apply | reference clear   # analyse un morceau de référence (tempo, tonalité, volume, équilibre) ; apply règle tempo et tonalité ; listen s'y compare ensuite
+listen [bars=16] [from=<mesure>] [target=-14]  # TES OREILLES : rend le mix hors ligne et mesure volume (LUFS), crêtes, équilibre graves/aigus, stéréo, niveau de chaque piste, masquage ; propose des corrections prêtes à coller (→ ...)
+Instruments utiles en plus : kits drums-808, drums-electro, drums-hiphop, drums-lofi ; textures tex-vinyl, tex-rain, tex-hiss, tex-wind, tex-drone ; effets fx-riser, fx-swell, fx-down, fx-impact.
+
 ## Exemple — « un rythme de batterie triste »
 tempo 68
 key A minor
@@ -123,5 +142,7 @@ play
 1. Appelle loutone.describe() (ou demande l'état du projet) : tu reçois l'état dans ce même langage.
 2. Écris le script qui modifie/ajoute ce qu'on te demande — ne ré-écris pas ce qui existe déjà.
 3. Après exécution, lis le journal (loutone.run renvoie {ok, errors, log}) et corrige si besoin.
+4. Pour juger le SON (pas seulement les notes) : lance « listen », applique les corrections proposées (lignes « → »), relance « listen » jusqu'à « Volume correct » et plus de diagnostic important. Pour partir d'une base solide : « recipe <style> », puis personnalise.
+5. Donne vie au morceau : feel (jeu humain), duck (sidechain), auto (évolution), transition avant chaque section plus forte, envois reverb/écho plutôt qu'une réverb par piste.
 Conseils musicaux : varie la vélocité (o / x / X, vel=), laisse de l'espace, 4 ou 8 mesures par clip, une piste par rôle (batterie, basse, accords, mélodie).`
 }

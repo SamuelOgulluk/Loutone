@@ -33,12 +33,22 @@ const aliases = new Map<string, string>()
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const daw = () => useDawStore.getState()
 
-function findTrackId(ref: string): string | null {
+const plain = (x: string) =>
+  x
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '')
+
+export function findTrackId(ref: string): string | null {
   const project = daw().project
   const byAlias = aliases.get(ref)
   if (byAlias && project.tracks.some((t) => t.id === byAlias)) return byAlias
   const byName = project.tracks.find((t) => t.name.toLowerCase() === ref || t.id === ref)
-  return byName?.id ?? null
+  if (byName) return byName.id
+  // « melodie » désigne « Mélodie », « fx-montee » désigne « FX · montée » : accents et ponctuation ignorés
+  const key = plain(ref)
+  return key ? (project.tracks.find((t) => plain(t.name) === key)?.id ?? null) : null
 }
 
 class ScriptError extends Error {}
@@ -206,6 +216,12 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       return `Clip « ${cmd.name ?? track.name} » : ${notes.length} notes, mesures ${cmd.bar}–${cmd.bar + cmd.bars - 1}`
     }
     case 'mix': {
+      if (cmd.track === 'auto') {
+        const { autoMix } = await import('@/project/mixTools')
+        const target = Number(cmd.opts.target ?? -14)
+        const res = await autoMix(Number.isFinite(target) ? target : -14)
+        return `Auto-mix terminé\n${res.lines.join('\n')}`
+      }
       const trackId = findTrackId(cmd.track)
       if (!trackId) return fail(`piste inconnue « ${cmd.track} »`)
       const patch: Record<string, number | boolean> = {}
@@ -218,6 +234,15 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
       if (o.unmute === true) patch.mute = false
       if (o.solo === true) patch.solo = true
       if (o.unsolo === true) patch.solo = false
+      const rev = Number(o.reverb)
+      const eco = Number(o.echo)
+      if ((o.reverb !== undefined && Number.isFinite(rev)) || (o.echo !== undefined && Number.isFinite(eco))) {
+        const cur = daw().project.tracks.find((t) => t.id === trackId)?.sends ?? { reverb: 0, echo: 0 }
+        ;(patch as Record<string, unknown>).sends = {
+          reverb: o.reverb !== undefined && Number.isFinite(rev) ? Math.max(0, Math.min(1, rev)) : cur.reverb,
+          echo: o.echo !== undefined && Number.isFinite(eco) ? Math.max(0, Math.min(1, eco)) : cur.echo,
+        }
+      }
       daw().updateTrack(trackId, patch)
       return `Mixage « ${cmd.track} »`
     }
@@ -334,6 +359,14 @@ async function exec(cmd: Cmd, ctx: Ctx): Promise<string> {
     case 'show':
       s.setMainView(cmd.view)
       return `Vue ${cmd.view}`
+    case 'tool': {
+      const { runTool } = await import('./toolCmds')
+      try {
+        return await runTool(cmd.name, cmd.args, cmd.opts, ctx.animate)
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e))
+      }
+    }
     case 'sample': {
       const { runSample } = await import('./sampleCmd')
       try {

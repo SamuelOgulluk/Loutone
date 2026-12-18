@@ -12,6 +12,7 @@ export type InstrumentCategory =
   | 'lead'
   | 'strings'
   | 'guitar'
+  | 'fx'
   | 'user'
 
 export type InstrumentDef = {
@@ -65,6 +66,7 @@ export const CATEGORY_ORDER: InstrumentCategory[] = [
   'drums',
   'lead',
   'strings',
+  'fx',
   'user',
 ]
 
@@ -76,6 +78,7 @@ export const CATEGORY_LABELS: Record<InstrumentCategory, string> = {
   drums: 'Batterie',
   lead: 'Leads',
   strings: 'Cordes',
+  fx: 'Effets & textures',
   user: 'Utilisateur',
 }
 

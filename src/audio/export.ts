@@ -3,6 +3,8 @@ import { clipLoopLength } from '@/types/project'
 import { beatsToSeconds } from '@/midi/notes'
 import { getInstrument } from '@/instruments'
 import { EffectChain } from './effects'
+import { applyFeel, duckTriggerBeats, MixBus, scheduleDuck, wireTrackSends } from './mixGraph'
+import { mixOf } from '@/types/project'
 import {
   findLane,
   interpolateAutomation,
@@ -52,28 +54,87 @@ export function projectExportBeats(project: Project) {
   return end
 }
 
-export async function bounceProject(project: Project, sampleRate?: number) {
-  const durationBeats = projectExportBeats(project)
-  const durationSec = beatsToSeconds(durationBeats, project.bpm) + TAIL_SEC
-  const rate = sampleRate ?? audioEngine.ctx?.sampleRate ?? 44100
-  const length = Math.max(1, Math.ceil(rate * durationSec))
-  const offline = new OfflineAudioContext(2, length, rate)
-  const ctx = offline as unknown as AudioContext
-  const master = offline.createGain()
-  master.gain.value = 0.85
-  master.connect(offline.destination)
-
-  const anySolo = project.tracks.some((t) => t.solo)
-  for (const track of project.tracks) {
-    const audible = anySolo ? track.solo : !track.mute
-    if (!audible) continue
-    scheduleTrack(ctx, master, track, project)
-  }
-
-  return offline.startRendering()
+export type RenderOptions = {
+  rate?: number
+  /** Ne rend que N temps (analyse rapide)… */
+  maxBeats?: number
+  /** …à partir de ce temps (0 = début du morceau). */
+  fromBeat?: number
+  /** Sort aussi chaque piste séparément (après le fader), pour l'analyse. */
+  stems?: boolean
 }
 
-function scheduleTrack(ctx: AudioContext, master: AudioNode, track: Track, project: Project) {
+export type RenderResult = { master: AudioBuffer; stems: { trackId: string; buffer: AudioBuffer }[] }
+
+export async function renderProject(project: Project, opts: RenderOptions = {}): Promise<RenderResult> {
+  const fullBeats = projectExportBeats(project)
+  const offsetBeats = Math.max(0, Math.min(opts.fromBeat ?? 0, fullBeats - 1))
+  const durationBeats = opts.maxBeats ? Math.min(fullBeats - offsetBeats, opts.maxBeats) : fullBeats - offsetBeats
+  const durationSec = beatsToSeconds(durationBeats, project.bpm) + TAIL_SEC
+  const rate = opts.rate ?? audioEngine.ctx?.sampleRate ?? 44100
+  const length = Math.max(1, Math.ceil(rate * durationSec))
+
+  const anySolo = project.tracks.some((t) => t.solo)
+  const audible = project.tracks.filter((t) => (anySolo ? t.solo : !t.mute)).slice(0, 15)
+  const tapped = opts.stems ? audible : []
+  const channels = opts.stems ? 2 + tapped.length * 2 : 2
+  const offline = new OfflineAudioContext(channels, length, rate)
+  const ctx = offline as unknown as AudioContext
+
+  const mix = mixOf(project)
+  const bus = new MixBus(ctx)
+  bus.update(mix, project.bpm)
+  bus.applyAutomation(mix.auto, offsetBeats, 0, project.bpm, true)
+
+  let merger: ChannelMergerNode | null = null
+  const tap = (node: AudioNode, index: number) => {
+    if (!merger) return
+    const split = ctx.createChannelSplitter(2)
+    node.connect(split)
+    split.connect(merger, 0, index)
+    split.connect(merger, 1, index + 1)
+  }
+  if (opts.stems) {
+    merger = ctx.createChannelMerger(channels)
+    merger.connect(offline.destination)
+    tap(bus.out, 0)
+  } else {
+    bus.out.connect(offline.destination)
+  }
+
+  for (const track of audible) {
+    const stemIndex = tapped.indexOf(track)
+    scheduleTrack(ctx, bus, track, project, offsetBeats, durationBeats, stemIndex >= 0 ? (n) => tap(n, 2 + stemIndex * 2) : undefined)
+  }
+
+  const rendered = await offline.startRendering()
+  if (!opts.stems) return { master: rendered, stems: [] }
+
+  const slice = (from: number) => {
+    const out = new AudioBuffer({ length: rendered.length, numberOfChannels: 2, sampleRate: rate })
+    out.copyToChannel(rendered.getChannelData(from), 0)
+    out.copyToChannel(rendered.getChannelData(from + 1), 1)
+    return out
+  }
+  return {
+    master: slice(0),
+    stems: tapped.map((t, i) => ({ trackId: t.id, buffer: slice(2 + i * 2) })),
+  }
+}
+
+export async function bounceProject(project: Project, sampleRate?: number) {
+  return (await renderProject(project, { rate: sampleRate })).master
+}
+
+function scheduleTrack(
+  ctx: AudioContext,
+  bus: MixBus,
+  track: Track,
+  project: Project,
+  offset: number,
+  length: number,
+  onTap?: (post: AudioNode) => void,
+) {
   const input = ctx.createGain()
   const instFilter = ctx.createBiquadFilter()
   instFilter.type = 'lowpass'
@@ -81,6 +142,7 @@ function scheduleTrack(ctx: AudioContext, master: AudioNode, track: Track, proje
   instFilter.Q.value = 0.7
   const fx = new EffectChain(ctx)
   const muteGain = ctx.createGain()
+  const duck = ctx.createGain()
   const panner = ctx.createStereoPanner()
   const volume = ctx.createGain()
   muteGain.gain.value = 1
@@ -89,19 +151,31 @@ function scheduleTrack(ctx: AudioContext, master: AudioNode, track: Track, proje
   input.connect(instFilter)
   instFilter.connect(fx.input)
   fx.output.connect(muteGain)
-  muteGain.connect(panner)
+  muteGain.connect(duck)
+  duck.connect(panner)
   panner.connect(volume)
-  volume.connect(master)
+  volume.connect(bus.input)
+  const sends = wireTrackSends(ctx, volume, bus)
+  sends.rev.gain.value = track.sends?.reverb ?? 0
+  sends.echo.gain.value = track.sends?.echo ?? 0
+  onTap?.(volume)
   fx.rebuild(track.effects)
 
   const bpm = project.bpm
+  const bpb = project.timeSignature.numerator
+  const endBeat = offset + length
+  const sec = (beat: number) => beatsToSeconds(beat - offset, bpm)
   const volLane = findLane(track, 'volume')
   if (volLane?.points.length) {
-    scheduleAudioParamCurve(volume.gain, volLane.points, (v) => track.volume * v, 0, 0, bpm, 1)
+    scheduleAudioParamCurve(volume.gain, volLane.points, (v) => track.volume * v, offset, 0, bpm, 1)
+  }
+  const panLane = findLane(track, 'pan')
+  if (panLane?.points.length) {
+    scheduleAudioParamCurve(panner.pan, panLane.points, (v) => v * 2 - 1, offset, 0, bpm, 0.5)
   }
   const instLane = findLane(track, { type: 'instrument', param: 'cutoff' })
   if (instLane?.points.length) {
-    scheduleAudioParamCurve(instFilter.frequency, instLane.points, mapNormalizedToCutoff, 0, 0, bpm, 0.85)
+    scheduleAudioParamCurve(instFilter.frequency, instLane.points, mapNormalizedToCutoff, offset, 0, bpm, 0.85)
   } else {
     instFilter.frequency.value = 18000
   }
@@ -111,29 +185,38 @@ function scheduleTrack(ctx: AudioContext, master: AudioNode, track: Track, proje
     const auto = fx.getAutomable(lane.target.effectId, lane.target.param)
     if (!auto) continue
     const sorted = sortPoints(lane.points)
-    auto.setNormalized(interpolateAutomation(sorted, 0, 0.5), 0)
+    auto.setNormalized(interpolateAutomation(sorted, offset, 0.5), 0)
     for (const p of sorted) {
-      const when = beatsToSeconds(p.beat, bpm)
-      auto.rampNormalized(p.value, when)
+      if (p.beat < offset) continue
+      auto.rampNormalized(p.value, sec(p.beat))
     }
   }
 
+  if (track.duck) {
+    const src = project.tracks.find((t) => t.id === track.duck!.source)
+    if (src) {
+      const whens = duckTriggerBeats(src, offset, endBeat + 1).map((b) => sec(b))
+      scheduleDuck(duck.gain, whens, track.duck.amount, track.duck.release)
+    }
+  }
+
+  const inst = getInstrument(track.instrumentId ?? 'piano')
   for (const clip of track.midiClips) {
+    if (!inst) break
     const loopLen = clipLoopLength(clip)
     const clipEnd = clip.start + clip.duration
     for (const note of clip.notes) {
       if (note.start >= loopLen) continue
       const maxIter = Math.ceil(clip.duration / loopLen) + 1
       for (let iter = 0; iter < maxIter; iter++) {
-        const noteStartAbs = clip.start + iter * loopLen + note.start
-        if (noteStartAbs >= clipEnd) break
-        const playDur = Math.min(note.duration, clipEnd - noteStartAbs)
-        if (playDur <= 0.001) continue
-        const inst = getInstrument(track.instrumentId ?? 'piano')
-        if (!inst) continue
-        const when = beatsToSeconds(noteStartAbs, bpm)
+        const rawStart = clip.start + iter * loopLen + note.start
+        if (rawStart >= clipEnd || rawStart > endBeat) break
+        const playDur = Math.min(note.duration, clipEnd - rawStart)
+        if (playDur <= 0.001 || rawStart + playDur < offset) continue
+        const felt = applyFeel(track.feel, rawStart, note.velocity, `${note.id}:${iter}`, bpm, bpb)
+        const when = Math.max(0, sec(felt.start))
         const durSec = beatsToSeconds(playDur, bpm)
-        inst.createVoice(ctx, input, note.pitch, note.velocity, when, durSec)
+        inst.createVoice(ctx, input, note.pitch, felt.velocity, when, durSec)
       }
     }
   }
@@ -146,15 +229,16 @@ function scheduleTrack(ctx: AudioContext, master: AudioNode, track: Track, proje
     const maxIter = Math.ceil(clip.duration / loopLen) + 1
     for (let iter = 0; iter < maxIter; iter++) {
       const segStart = clip.start + iter * loopLen
-      if (segStart >= clipEnd) break
+      if (segStart >= clipEnd || segStart > endBeat) break
       const segDur = Math.min(loopLen, clipEnd - segStart)
-      if (segDur <= 0.001) continue
+      if (segDur <= 0.001 || segStart + segDur < offset) continue
       const src = ctx.createBufferSource()
       src.buffer = buffer
       src.connect(input)
-      const when = beatsToSeconds(segStart, bpm)
-      const offsetSec = beatsToSeconds(clip.offset, bpm)
-      const durSec = beatsToSeconds(segDur, bpm)
+      const trim = Math.max(0, offset - segStart)
+      const when = Math.max(0, sec(segStart))
+      const offsetSec = beatsToSeconds(clip.offset + trim, bpm)
+      const durSec = beatsToSeconds(segDur - trim, bpm)
       try {
         src.start(when, offsetSec, Math.max(0.01, durSec))
       } catch { /* */ }

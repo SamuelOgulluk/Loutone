@@ -5,6 +5,8 @@ import './builtins/pads'
 import './builtins/drums'
 import './builtins/lead'
 import './builtins/strings'
+import './builtins/kits'
+import './builtins/textures'
 
 export {
   registerInstrument,

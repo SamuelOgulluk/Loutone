@@ -3,14 +3,17 @@
  * écrit par une IA (ou un humain) et exécuté sous les yeux de l'utilisateur.
  */
 
-export type DrumLane = 'kick' | 'snare' | 'hat' | 'tom1' | 'tom2' | 'tom3'
-export const DRUM_PITCH: Record<DrumLane, number> = { kick: 36, snare: 38, hat: 42, tom1: 48, tom2: 52, tom3: 57 }
+export type DrumLane = 'kick' | 'snare' | 'hat' | 'ohat' | 'clap' | 'rim' | 'tom1' | 'tom2' | 'tom3'
+export const DRUM_PITCH: Record<DrumLane, number> = { kick: 36, snare: 38, hat: 42, ohat: 46, clap: 39, rim: 37, tom1: 48, tom2: 52, tom3: 57 }
 const LANE_ALIAS: Record<string, DrumLane> = {
   kick: 'kick',
   grosse: 'kick',
   snare: 'snare',
   caisse: 'snare',
-  clap: 'snare',
+  clap: 'clap',
+  rim: 'rim',
+  ohat: 'ohat',
+  openhat: 'ohat',
   hat: 'hat',
   hihat: 'hat',
   charley: 'hat',
@@ -44,6 +47,7 @@ export type Cmd = { line: number } & (
   | { t: 'play'; bar?: number }
   | { t: 'stop' }
   | { t: 'sample'; verb: string; args: string[]; opts: Record<string, string> }
+  | { t: 'tool'; name: string; args: string[]; opts: Record<string, string> }
   | { t: 'show'; view: 'arrange' | 'modes' | 'sampler' }
   | { t: 'say'; text: string }
   | { t: 'wipe'; track: string }
@@ -288,6 +292,20 @@ export function parseScript(source: string): { cmds: Cmd[]; errors: ParseError[]
         if (!verb) return err(line, 'sample : sample <action> … (ex. sample load demo, sample slice attacks, sample fx reverb)')
         const { rest, opts } = splitOpts(args.slice(1))
         cmds.push({ line, t: 'sample', verb, args: rest.map(unq), opts })
+        return
+      }
+      case 'master':
+      case 'sends':
+      case 'duck':
+      case 'feel':
+      case 'role':
+      case 'listen':
+      case 'auto':
+      case 'transition':
+      case 'recipe':
+      case 'reference': {
+        const { rest, opts } = splitOpts(args)
+        cmds.push({ line, t: 'tool', name: head, args: rest.map(unq), opts })
         return
       }
       case 'say':

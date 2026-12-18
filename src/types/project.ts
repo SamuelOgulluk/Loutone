@@ -113,6 +113,28 @@ export type AutomationLane = {
 
 export type AutomationTargetMode = 'volume' | 'effect' | 'instrument'
 
+/** Envois partagés : la réverb et l'écho sont communs à tout le projet, chaque piste dose son envoi. */
+export type TrackSends = { reverb: number; echo: number }
+
+/** Sidechain : la piste est « creusée » à chaque coup de la piste source (ex. basse sous la grosse caisse). */
+export type TrackDuck = { source: string; amount: number; release: number }
+
+/** « Jeu humain » appliqué à la lecture (les notes écrites ne sont pas modifiées). */
+export type TrackFeel = {
+  /** 0–1 : retarde les contretemps (swing) */
+  swing: number
+  /** 8 = croches, 16 = doubles-croches */
+  swingGrid: 8 | 16
+  /** irrégularité aléatoire du placement, en millisecondes (±) */
+  timing: number
+  /** irrégularité aléatoire de la force (± valeur MIDI) */
+  velocity: number
+  /** décalage constant en ms : négatif = devant le temps, positif = en retard (« laid back ») */
+  push: number
+  /** 0–1 : accentue les temps forts, adoucit les contretemps */
+  accent: number
+}
+
 export type Track = {
   id: string
   name: string
@@ -129,6 +151,70 @@ export type Track = {
   automation: AutomationLane[]
   audioClips: AudioClip[]
   midiClips: MidiClip[]
+  /** Rôle musical (basse, accords, mélodie…) : sert aux préréglages de mixage. */
+  role?: string
+  sends?: TrackSends
+  duck?: TrackDuck
+  feel?: TrackFeel
+}
+
+export type MasterSettings = {
+  enabled: boolean
+  /** dB, −12…+12 */
+  low: number
+  mid: number
+  high: number
+  /** compresseur « colle » */
+  comp: boolean
+  compThreshold: number
+  compRatio: number
+  /** 0–1 : chaleur / saturation douce */
+  drive: number
+  /** 0–2 : largeur stéréo (1 = inchangée) */
+  width: number
+  /** plafond du limiteur en dB (≤ 0) */
+  ceiling: number
+  /** gain de sortie, 0–1.5 */
+  volume: number
+}
+
+export type SendSettings = {
+  /** 0–1 : taille de la salle */
+  reverbSize: number
+  /** durée de l'écho en temps (0.75 = croche pointée) */
+  echoBeats: number
+  echoFeedback: number
+}
+
+export type ProjectMix = {
+  master: MasterSettings
+  sends: SendSettings
+  /** automation de la sortie : volume (0–1, multiplie) et filtre passe-bas (0–1) */
+  auto?: { volume?: AutomationPoint[]; cutoff?: AutomationPoint[] }
+}
+
+export const DEFAULT_MASTER: MasterSettings = {
+  enabled: true,
+  low: 0,
+  mid: 0,
+  high: 0,
+  comp: true,
+  compThreshold: -16,
+  compRatio: 2,
+  drive: 0.15,
+  width: 1,
+  ceiling: -1,
+  volume: 0.85,
+}
+
+export const DEFAULT_SENDS: SendSettings = { reverbSize: 0.5, echoBeats: 0.75, echoFeedback: 0.35 }
+
+export function mixOf(project: Pick<Project, 'mix'>): ProjectMix {
+  return {
+    master: { ...DEFAULT_MASTER, ...(project.mix?.master ?? {}) },
+    sends: { ...DEFAULT_SENDS, ...(project.mix?.sends ?? {}) },
+    auto: project.mix?.auto,
+  }
 }
 
 export type Project = {
@@ -141,6 +227,8 @@ export type Project = {
   loopEnd: number
   tracks: Track[]
   lengthBeats: number
+  /** Table de mixage commune (master, envois). Absente = valeurs par défaut. */
+  mix?: ProjectMix
 }
 
 export type QuantizeDivision = 4 | 8 | 16 | 32

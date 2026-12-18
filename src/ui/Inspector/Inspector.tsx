@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useDawStore } from '@/store/useDawStore'
 import { EFFECT_CATALOG } from '@/audio/effects'
 import type { EffectType, TrackEffect } from '@/types/project'
+import { MasterSection, TrackMixSection } from './MixControls'
 
 const FX_LABELS = Object.fromEntries(EFFECT_CATALOG.map((e) => [e.type, e.label])) as Record<
   EffectType,
@@ -94,8 +95,14 @@ export function Inspector() {
           </label>
         </div>
 
+        <details open={!track} key={track ? 't' : 'p'} className="space-y-2">
+          <summary className="cursor-pointer text-[11px] uppercase tracking-wider text-[var(--muted)] mb-2">Master, départs et analyse du mix</summary>
+          <MasterSection />
+        </details>
+
         {track && (
           <>
+            <TrackMixSection track={track} />
             <div className="space-y-2">
               <div className="text-[11px] uppercase tracking-wider text-[var(--muted)]">Piste</div>
               <label className="flex items-center justify-between gap-2">

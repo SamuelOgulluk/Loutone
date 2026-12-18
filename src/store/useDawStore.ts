@@ -3,6 +3,9 @@ import type {
   AudioClip,
   AutomationPoint,
   AutomationTargetMode,
+  MasterSettings,
+  ProjectMix,
+  SendSettings,
   MidiClip,
   MidiNote,
   Project,
@@ -11,7 +14,7 @@ import type {
   TrackEffect,
   EffectType,
 } from '@/types/project'
-import { TRACK_COLORS, clipLoopLength, uid } from '@/types/project'
+import { TRACK_COLORS, clipLoopLength, mixOf, uid } from '@/types/project'
 import { createDemoProject, createEmptyProject } from '@/project/demo'
 import { createTrackEffect } from '@/audio/effects'
 import {
@@ -79,6 +82,8 @@ type DawState = {
   loadDemo: () => void
   setName: (name: string) => void
   setBpm: (bpm: number) => void
+  /** Table de mixage commune : master, envois, automation de sortie. */
+  setMix: (patch: { master?: Partial<MasterSettings>; sends?: Partial<SendSettings>; auto?: ProjectMix['auto'] }) => void
   setTimeSignature: (numerator: number, denominator: number) => void
   setLoop: (enabled: boolean, start?: number, end?: number) => void
   setZoom: (zoom: number) => void
@@ -369,6 +374,18 @@ export const useDawStore = create<DawState>((set, get) => ({
   setName: (name) => {
     recordHistory(get, set, 'project-name')
     set((s) => ({ project: { ...s.project, name } }))
+  },
+  setMix: (patch) => {
+    recordHistory(get, set, 'mix')
+    const cur = mixOf(get().project)
+    const mix: ProjectMix = {
+      master: { ...cur.master, ...(patch.master ?? {}) },
+      sends: { ...cur.sends, ...(patch.sends ?? {}) },
+      auto: patch.auto !== undefined ? patch.auto : cur.auto,
+    }
+    const project = { ...get().project, mix }
+    set({ project })
+    audioEngine.syncProject(project)
   },
   setBpm: (bpm) => {
     recordHistory(get, set, 'bpm')

@@ -2,7 +2,7 @@ import { slicesOf, useSamplerStore } from '@/store/useSamplerStore'
 import { useDawStore } from '@/store/useDawStore'
 import { useModesStore } from '@/store/useModesStore'
 import { getInstrument } from '@/instruments'
-import type { MidiClip } from '@/types/project'
+import { mixOf, type MidiClip } from '@/types/project'
 import { DRUM_PITCH, type DrumLane } from './parser'
 
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
@@ -20,8 +20,11 @@ const r = (n: number) => Math.round(n * 1000) / 1000
 
 function drumLaneOf(pitch: number): DrumLane {
   if (pitch <= 36) return 'kick'
+  if (pitch === 37) return 'rim'
+  if (pitch === 39) return 'clap'
   if (pitch <= 40) return 'snare'
-  if (pitch <= 46) return 'hat'
+  if (pitch <= 44) return 'hat'
+  if (pitch <= 46) return 'ohat'
   if (pitch <= 50) return 'tom1'
   if (pitch <= 55) return 'tom2'
   return 'tom3'
@@ -74,7 +77,26 @@ export function describeProject(): string {
     if (t.pan) mix.push(`pan=${r(t.pan)}`)
     if (t.mute) mix.push('mute')
     if (t.solo) mix.push('solo')
+    if (t.sends && (t.sends.reverb || t.sends.echo)) mix.push(`reverb=${r(t.sends.reverb)}`, `echo=${r(t.sends.echo)}`)
     if (mix.length) lines.push(`mix ${id} ${mix.join(' ')}`)
+    if (t.role) lines.push(`# rôle : ${t.role}`)
+    if (t.duck) {
+      const src = project.tracks.find((x) => x.id === t.duck!.source)
+      if (src) lines.push(`duck ${id} ${slug(src.name)} amount=${r(t.duck.amount)} release=${r(t.duck.release)}`)
+    }
+    if (t.feel) lines.push(`feel ${id} swing=${r(t.feel.swing)} grid=${t.feel.swingGrid} timing=${r(t.feel.timing)} velocity=${r(t.feel.velocity)} push=${r(t.feel.push)} accent=${r(t.feel.accent)}`)
+    for (const lane of t.automation ?? []) {
+      if (!lane.points.length) continue
+      const conv = lane.target === 'pan' ? (v: number) => v * 2 - 1 : (v: number) => v
+      const pts = lane.points.map((p) => `${r(p.beat / bpb + 1)}:${r(conv(p.value))}`).join(' ')
+      if (lane.target === 'volume' || lane.target === 'pan') lines.push(`auto ${id} ${lane.target} ${pts}`)
+      else if (lane.target.type === 'instrument') lines.push(`auto ${id} cutoff ${pts}`)
+      else {
+        const target = lane.target
+        const fx = t.effects.find((e) => e.id === target.effectId)
+        if (fx) lines.push(`auto ${id} ${fx.type}.${target.param} ${pts}`)
+      }
+    }
     for (const e of t.effects) {
       const p = Object.entries(e.params as Record<string, unknown>)
         .filter(([k, v]) => k !== 'enabled' && typeof v === 'number')
@@ -83,7 +105,7 @@ export function describeProject(): string {
     }
     for (const c of [...t.midiClips].sort((a, b) => a.start - b.start)) {
       lines.push(`clip ${id} ${r(c.start / bpb + 1)} ${r(c.duration / bpb)} "${c.name}"`)
-      const drum = inst === 'drums' ? describeDrumClip(c, bpb) : null
+      const drum = inst.startsWith('drums') ? describeDrumClip(c, bpb) : null
       if (drum) {
         lines.push(...drum)
         continue
@@ -94,6 +116,13 @@ export function describeProject(): string {
       }
       if (c.notes.length > max) lines.push(`  # … ${c.notes.length - max} notes de plus`)
     }
+  }
+  const mx = mixOf(project)
+  const m = mx.master
+  lines.push('', '# Mixage commun', `master low=${m.low} mid=${m.mid} high=${m.high} comp=${m.comp ? 'on' : 'off'} threshold=${m.compThreshold} ratio=${m.compRatio} drive=${m.drive} width=${m.width} ceiling=${m.ceiling} volume=${m.volume}`)
+  lines.push(`sends size=${mx.sends.reverbSize} echo=${mx.sends.echoBeats} feedback=${mx.sends.echoFeedback}`)
+  for (const [k, pts] of Object.entries(mx.auto ?? {})) {
+    if (pts?.length) lines.push(`auto master ${k} ${pts.map((p) => `${r(p.beat / bpb + 1)}:${r(p.value)}`).join(' ')}`)
   }
   const a = modes.accomp
   lines.push('', '# Structure (vue Modes)', `groove ${modes.grooveId}`)

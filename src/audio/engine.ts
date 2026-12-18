@@ -10,6 +10,8 @@ import {
   scheduleAudioParamCurve,
 } from './automation'
 import { EffectChain } from './effects'
+import { applyFeel, duckTriggerBeats, MixBus, scheduleDuck, wireTrackSends } from './mixGraph'
+import { mixOf } from '@/types/project'
 
 type TrackNodes = {
   input: GainNode
@@ -19,6 +21,9 @@ type TrackNodes = {
   analyser: AnalyserNode
   fx: EffectChain
   muteGain: GainNode
+  duck: GainNode
+  sendRev: GainNode
+  sendEcho: GainNode
 }
 
 type Scheduled = { stop: () => void }
@@ -26,6 +31,7 @@ type Scheduled = { stop: () => void }
 export class AudioEngine {
   ctx: AudioContext | null = null
   private master: GainNode | null = null
+  private bus: MixBus | null = null
   private masterAnalyser: AnalyserNode | null = null
   private worklet: AudioWorkletNode | null = null
   private tracks = new Map<string, TrackNodes>()
@@ -54,15 +60,15 @@ export class AudioEngine {
     if (this.ctx) return
     const ctx = new AudioContext()
     this.ctx = ctx
-    this.master = ctx.createGain()
-    this.master.gain.value = 0.85
+    this.bus = new MixBus(ctx)
+    this.master = this.bus.input
     this.masterAnalyser = ctx.createAnalyser()
     this.masterAnalyser.fftSize = 256
-    this.master.connect(this.masterAnalyser)
+    this.bus.out.connect(this.masterAnalyser)
     this.masterAnalyser.connect(ctx.destination)
     this.metroGain = ctx.createGain()
     this.metroGain.gain.value = 0.55
-    this.metroGain.connect(this.master)
+    this.metroGain.connect(this.bus.out)
     try {
       await ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}worklets/scheduler.worklet.js`)
       this.worklet = new AudioWorkletNode(ctx, 'transport-scheduler')
@@ -113,8 +119,15 @@ export class AudioEngine {
       }
       this.applyTrack(track, nodes, project)
     }
+    this.bus?.update(mixOf(project), project.bpm)
+    this.applyMasterAutomation()
     this.worklet?.port.postMessage({ type: 'bpm', bpm: project.bpm })
     if (this.playing) this.rescheduleAutomation()
+  }
+
+  private applyMasterAutomation() {
+    if (!this.bus || !this.ctx || !this.project) return
+    this.bus.applyAutomation(this.project.mix?.auto, this.beat, this.ctx.currentTime, this.project.bpm, this.playing)
   }
 
   private createTrackNodes(): TrackNodes {
@@ -126,6 +139,7 @@ export class AudioEngine {
     instFilter.Q.value = 0.7
     const fx = new EffectChain(ctx)
     const muteGain = ctx.createGain()
+    const duck = ctx.createGain()
     const panner = ctx.createStereoPanner()
     const volume = ctx.createGain()
     const analyser = ctx.createAnalyser()
@@ -133,11 +147,13 @@ export class AudioEngine {
     input.connect(instFilter)
     instFilter.connect(fx.input)
     fx.output.connect(muteGain)
-    muteGain.connect(panner)
+    muteGain.connect(duck)
+    duck.connect(panner)
     panner.connect(volume)
     volume.connect(analyser)
     analyser.connect(this.master!)
-    return { input, instFilter, panner, volume, analyser, fx, muteGain }
+    const sends = wireTrackSends(ctx, volume, this.bus!)
+    return { input, instFilter, panner, volume, analyser, fx, muteGain, duck, sendRev: sends.rev, sendEcho: sends.echo }
   }
 
   private applyTrack(track: Track, nodes: TrackNodes, project: Project) {
@@ -145,6 +161,8 @@ export class AudioEngine {
     const audible = anySolo ? track.solo : !track.mute
     nodes.muteGain.gain.value = audible ? 1 : 0
     nodes.panner.pan.value = track.pan
+    nodes.sendRev.gain.value = track.sends?.reverb ?? 0
+    nodes.sendEcho.gain.value = track.sends?.echo ?? 0
     nodes.fx.update(track.effects)
     this.applyAutomationNow(track, nodes, project.bpm)
   }
@@ -172,6 +190,18 @@ export class AudioEngine {
         nodes.volume.gain.cancelScheduledValues(audioNow)
       } catch { /* */ }
       nodes.volume.gain.setValueAtTime(track.volume * volMul, audioNow)
+    }
+
+    const panLane = findLane(track, 'pan')
+    if (panLane?.points.length) {
+      if (this.playing) {
+        scheduleAudioParamCurve(nodes.panner.pan, panLane.points, (v) => v * 2 - 1, beatNow, audioNow, bpm, 0.5)
+      } else {
+        try {
+          nodes.panner.pan.cancelScheduledValues(audioNow)
+        } catch { /* */ }
+        nodes.panner.pan.setValueAtTime(interpolateAutomation(panLane.points, beatNow, 0.5) * 2 - 1, audioNow)
+      }
     }
 
     const instLane = findLane(track, { type: 'instrument', param: 'cutoff' })
@@ -220,6 +250,7 @@ export class AudioEngine {
       if (!nodes) continue
       this.applyAutomationNow(track, nodes, this.project.bpm)
     }
+    this.applyMasterAutomation()
     this.lastAutoBeat = this.beat
   }
 
@@ -293,6 +324,7 @@ export class AudioEngine {
         const nodes = this.tracks.get(track.id)
         if (nodes) this.applyAutomationNow(track, nodes, this.project.bpm)
       }
+      this.applyMasterAutomation()
     }
     if (this.metronomeOn) this.startFreeMetro()
   }
@@ -317,6 +349,7 @@ export class AudioEngine {
         const nodes = this.tracks.get(track.id)
         if (nodes) this.applyAutomationNow(track, nodes, this.project.bpm)
       }
+      this.applyMasterAutomation()
     }
   }
 
@@ -435,6 +468,15 @@ export class AudioEngine {
     for (const s of this.scheduled) s.stop()
     this.scheduled = []
     this.metroKeys.clear()
+    if (this.ctx) {
+      const t = this.ctx.currentTime
+      for (const nodes of this.tracks.values()) {
+        try {
+          nodes.duck.gain.cancelScheduledValues(t)
+          nodes.duck.gain.setValueAtTime(1, t)
+        } catch { /* */ }
+      }
+    }
   }
 
   private scheduleLoop() {
@@ -462,6 +504,22 @@ export class AudioEngine {
       const anySolo = project.tracks.some((t) => t.solo)
       if (anySolo ? !track.solo : track.mute) continue
 
+      if (track.duck) {
+        const src = project.tracks.find((t) => t.id === track.duck!.source)
+        if (src) {
+          const horizonBeat = beatNow + (this.scheduleHorizon * bpm) / 60 + 0.5
+          const fresh: number[] = []
+          for (const b of duckTriggerBeats(src, beatNow - 0.05, horizonBeat)) {
+            const k = `duck:${track.id}:${Math.floor(b * 100)}`
+            if (this.scheduledKeys.has(k)) continue
+            this.scheduledKeys.add(k)
+            fresh.push(audioNow + beatsToSeconds(b - beatNow, bpm))
+          }
+          if (fresh.length) scheduleDuck(nodes.duck.gain, fresh, track.duck.amount, track.duck.release)
+        }
+      }
+
+      const bpb = project.timeSignature.numerator
       for (const clip of track.midiClips) {
         const loopLen = clipLoopLength(clip)
         const clipEnd = clip.start + clip.duration
@@ -469,12 +527,14 @@ export class AudioEngine {
           if (note.start >= loopLen) continue
           const maxIter = Math.ceil(clip.duration / loopLen) + 1
           for (let iter = 0; iter < maxIter; iter++) {
-            const noteStartAbs = clip.start + iter * loopLen + note.start
-            if (noteStartAbs >= clipEnd) break
+            const rawStart = clip.start + iter * loopLen + note.start
+            if (rawStart >= clipEnd) break
+            const felt = applyFeel(track.feel, rawStart, note.velocity, `${note.id}:${iter}`, bpm, bpb)
+            const noteStartAbs = felt.start
             if (noteStartAbs + note.duration < beatNow - 0.05) continue
-            const playDur = Math.min(note.duration, clipEnd - noteStartAbs)
+            const playDur = Math.min(note.duration, clipEnd - rawStart)
             if (playDur <= 0.001) continue
-            const key = `${track.id}:${clip.id}:${note.id}:${iter}:${Math.floor(noteStartAbs * 100)}`
+            const key = `${track.id}:${clip.id}:${note.id}:${iter}:${Math.floor(rawStart * 100)}`
             if (this.scheduledKeys.has(key)) continue
             const when = audioNow + beatsToSeconds(noteStartAbs - beatNow, bpm)
             if (when < now - 0.02) continue
@@ -483,7 +543,7 @@ export class AudioEngine {
             const inst = getInstrument(track.instrumentId ?? 'piano')
             if (!inst) continue
             const durSec = beatsToSeconds(playDur, bpm)
-            const handle = inst.createVoice(ctx, nodes.input, note.pitch, note.velocity, Math.max(when, now), durSec)
+            const handle = inst.createVoice(ctx, nodes.input, note.pitch, felt.velocity, Math.max(when, now), durSec)
             this.scheduled.push(handle)
           }
         }

@@ -34,7 +34,7 @@ const preloadPackByName = (pack: string) => loadSamplePack(pack, { concurrency: 
 export function registerSampleInstrument(opts: {
   id: string
   name: string
-  category: 'keys' | 'bass' | 'pads' | 'drums' | 'lead' | 'strings' | 'guitar' | 'user'
+  category: 'keys' | 'bass' | 'pads' | 'drums' | 'lead' | 'strings' | 'guitar' | 'fx' | 'user'
   pack?: string
   /** Banque de secours (locale) si la principale n'est pas disponible, par ex. hors ligne. */
   fallbackPack?: string
