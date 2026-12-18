@@ -12,6 +12,9 @@ import '@/instruments'
 import { AiConsole } from '@/ui/AiConsole/AiConsole'
 import { installLoutoneApi } from '@/ai'
 
+const SamplerPanel = lazy(() =>
+  import('@/ui/Sampler/SamplerPanel').then((m) => ({ default: m.SamplerPanel })),
+)
 const ModesPanel = lazy(() =>
   import('@/ui/ModesPanel/ModesPanel').then((m) => ({ default: m.ModesPanel })),
 )
@@ -74,7 +77,13 @@ export function App() {
     <WorkspaceProvider>
       <TransportBar />
       <AiConsole />
-      {mainView === 'modes' ? (
+      {mainView === 'sampler' ? (
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          <Suspense fallback={<div className="panel h-full" />}>
+            <SamplerPanel />
+          </Suspense>
+        </div>
+      ) : mainView === 'modes' ? (
         <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
           <Suspense fallback={<div className="panel h-full" />}>
             <ModesPanel />

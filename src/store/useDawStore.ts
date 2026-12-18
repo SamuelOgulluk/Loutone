@@ -69,7 +69,7 @@ type DawState = {
   swingAmount: number
   zoom: number
   pianoRollOpen: boolean
-  mainView: 'arrange' | 'modes'
+  mainView: 'arrange' | 'modes' | 'sampler'
   metronome: boolean
   meters: Record<string, number>
   automationTarget: AutomationTargetMode
@@ -86,7 +86,7 @@ type DawState = {
   setQuantize: (division: QuantizeDivision, strength?: number) => void
   setSwing: (amount: number) => void
   setPianoRollOpen: (open: boolean) => void
-  setMainView: (view: 'arrange' | 'modes') => void
+  setMainView: (view: 'arrange' | 'modes' | 'sampler') => void
   setMetronome: (on: boolean) => void
   setSelection: (sel: Partial<Selection>) => void
   selectClips: (clipIds: string[], trackId?: string | null, focusClipId?: string | null) => void

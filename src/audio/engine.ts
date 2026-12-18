@@ -231,6 +231,11 @@ export class AudioEngine {
     return decoded
   }
 
+  /** Sortie principale : le Sampler y branche ses voix d'écoute. */
+  getOutputNode() {
+    return this.master
+  }
+
   hasBuffer(key: string) {
     return this.buffers.has(key)
   }

@@ -337,6 +337,15 @@ export function TransportBar() {
 
       <button
         type="button"
+        className={`btn shrink-0 tb-sampler ${mainView === 'sampler' ? 'btn-active' : ''}`}
+        title="Sampler : découper, transformer et rejouer un son"
+        onClick={() => setMainView(mainView === 'sampler' ? 'arrange' : 'sampler')}
+      >
+        Sampler
+      </button>
+
+      <button
+        type="button"
         className={`btn shrink-0 ${aiOpen ? 'btn-active' : ''}`}
         title="Composer avec une IA"
         onClick={toggleAi}

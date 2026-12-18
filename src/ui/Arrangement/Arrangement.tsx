@@ -615,8 +615,21 @@ export function Arrangement() {
     else if (action === 'split') splitSelectedClipsAtPlayhead()
     else if (action === 'audioToMidi') void convertAudioClipToMidi(menuSnapshot, 'auto')
     else if (action === 'audioToMidiMelody') void convertAudioClipToMidi(menuSnapshot, 'melody')
+    else if (action === 'openSampler') void openInSampler(menuSnapshot)
     else if (action === 'audioToMidiChords') void convertAudioClipToMidi(menuSnapshot, 'chords')
     else if (action === 'audioToMidiPoly') void convertAudioClipToMidi(menuSnapshot, 'poly')
+  }
+
+  const openInSampler = async (menu: ContextMenuState | null) => {
+    const clipId = menu?.clipId ?? selection.clipId
+    const trackId = menu?.trackId ?? selection.trackId
+    if (!clipId || !trackId) return
+    const { bufferOfClip } = await import('@/sampler/send')
+    const { useSamplerStore } = await import('@/store/useSamplerStore')
+    const got = bufferOfClip({ trackId, clipId, label: '' })
+    if (!got) return
+    useSamplerStore.getState().load(got.name, got.buffer)
+    useDawStore.getState().setMainView('sampler')
   }
 
   const convertAudioClipToMidi = async (menu: ContextMenuState | null, mode: TranscribeMode = 'auto') => {
@@ -1191,6 +1204,14 @@ export function Arrangement() {
               Diviser à la barre de lecture
             </button>
             <div className="arr-context-sep" />
+            <button
+              type="button"
+              disabled={!canConvertAudioToMidi}
+              title="Découper, transformer et jouer ce son sur des pads"
+              onClick={() => runMenu('openSampler')}
+            >
+              Ouvrir dans le Sampler
+            </button>
             <button
               type="button"
               disabled={!canConvertAudioToMidi}
